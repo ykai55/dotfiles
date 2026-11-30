@@ -185,26 +185,11 @@ export default Plugin.define({
       return operation
     }
 
+    // The server buffers the whole HTTP response before this hook runs, so a
+    // successful title response is already complete when the hook is called.
     await ctx.session.hook("http.response", (response) => {
-      if (response.kind !== "title" || !response.response.ok || !response.response.body) return
-      const sessionID = response.sessionID
-      try {
-        const body = response.response.body.pipeThrough(new TransformStream({
-          transform(chunk, controller) {
-            controller.enqueue(chunk)
-          },
-          flush() {
-            nativeTitles.set(sessionID, Date.now())
-          },
-        }))
-        response.response = new Response(body, {
-          status: response.response.status,
-          statusText: response.response.statusText,
-          headers: response.response.headers,
-        })
-      } catch (error) {
-        if (!controller.signal.aborted) console.warn("[rename-self] Title response tracking skipped:", error)
-      }
+      if (response.kind !== "title" || !response.response.ok) return
+      nativeTitles.set(response.sessionID, Date.now())
     })
 
     await ctx.session.hook("context", async (event) => {

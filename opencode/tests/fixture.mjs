@@ -113,10 +113,9 @@ export function fixture() {
     subscription.queue.push({ event: { type, data, location, created: Date.now() }, resolve })
     subscription.notify()
   })))
-  f.title = async (sessionID = "ses_main", complete = true) => {
+  f.title = async (sessionID = "ses_main") => {
     const response = { sessionID, kind: "title", response: new Response("Native title") }
     await hooks.get("http.response")?.(response)
-    if (complete) await response.response.text()
     return response
   }
   f.turn = (text = "User input", sessionID = "ses_main", files) => {

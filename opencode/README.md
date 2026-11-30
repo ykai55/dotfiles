@@ -140,10 +140,11 @@ real user turn. OpenCode's native title agent continues to generate initial titl
   titles, so it survives a restart. An exact user-supplied replacement uses
   `reason: "manual"` and remains user-owned; a user request for the model to
   choose a replacement uses `reason: "requested"` and returns the result to
-  model management. Native generation is recognized only after the `title` HTTP
-  response stream finishes, so a rename while that stream is still in progress
-  is not mistaken for a native one. Ownership survives plugin reloads and is
-  removed with the session.
+  model management. Native generation is recognized when the `title` HTTP
+  response hook reports success; the server buffers the whole response before
+  calling the hook, so the title is already complete there. A rename before that
+  hook runs, while the title is still being generated, is not mistaken for a
+  native one. Ownership survives plugin reloads and is removed with the session.
 - Fork naming uses `session.forked` and the structured `Session.Info.fork` field.
   It replaces an inherited emoji while preserving the title body. A fork of a
   user-owned session keeps the inherited title and ownership.

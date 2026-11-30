@@ -112,7 +112,7 @@ test("a rename during native title generation is external; a completed native ti
   f.records.get("ses_main").title = undefined
   await f.emit("session.created", { sessionID: "ses_generating", location: { directory: "/test" } })
   await f.emit("session.created", { sessionID: "ses_main", location: { directory: "/test" } })
-  await f.title("ses_generating", false)
+  // No title response yet: the model is still generating.
   f.records.get("ses_generating").title = "Quick title"
   await f.emit("session.renamed", { sessionID: "ses_generating", title: "Quick title" })
   expect(f.records.get("ses_generating").title).toBe("Quick title")
@@ -121,18 +121,6 @@ test("a rename during native title generation is external; a completed native ti
   await f.emit("session.renamed", { sessionID: "ses_main", title: "Native title" })
   expect(f.records.get("ses_main").title).toMatch(/^\p{Extended_Pictographic}.* Native title$/u)
   expect(f.writes).toHaveLength(1)
-})
-
-test("an unfinished title response does not make a later manual rename look native", async () => {
-  await setup()
-  f.records.get("ses_main").title = undefined
-  await f.emit("session.created", { sessionID: "ses_main", location: { directory: "/test" } })
-  await f.title("ses_main", false)
-  f.records.get("ses_main").title = "Manual during generation"
-  await f.emit("session.renamed", { sessionID: "ses_main", title: "Manual during generation" })
-  expect(f.records.get("ses_main").title).toBe("Manual during generation")
-  expect(f.writes).toHaveLength(0)
-  await expect(f.rename({ name: "Automatic" })).rejects.toThrow("user set this session title")
 })
 
 test("renames of child or foreign sessions are ignored", async () => {
