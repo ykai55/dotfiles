@@ -57,42 +57,44 @@ test("native initial titles receive one emoji; existing custom titles are not ba
   expect(f.writes).toHaveLength(1)
 })
 
-test("an external rename owns the title: no prefix, no reminders, and automatic renames are rejected", async () => {
+test("an external rename gets a prefix and protects the title from automatic renames", async () => {
   await setup()
   f.records.get("ses_main").title = undefined
   await f.emit("session.created", { sessionID: "ses_main", location: { directory: "/test" } })
   f.records.get("ses_main").title = "My title"
   await f.emit("session.renamed", { sessionID: "ses_main", title: "My title" })
-  expect(f.writes).toHaveLength(0)
+  const [emoji] = f.records.get("ses_main").title.split(" ")
+  expect(emoji).toMatch(/^\p{Extended_Pictographic}/u)
+  expect(f.records.get("ses_main").title).toBe(`${emoji} My title`)
   f.turn(); f.turn(); f.turn()
   expect(reminders(await f.context())).toHaveLength(0)
   await expect(f.rename({ name: "Automatic" })).rejects.toThrow("user set this session title")
   await f.rename({ name: "Explicit", reason: "manual" })
-  expect(f.records.get("ses_main").title).toBe("Explicit")
+  expect(f.records.get("ses_main").title).toBe(`${emoji} Explicit`)
 })
 
 test("a manual tool rename records ownership", async () => {
   await setup()
   await f.rename({ name: "Chosen", reason: "manual" })
-  expect(f.records.get("ses_main").title).toBe("Chosen")
+  expect(f.records.get("ses_main").title).toMatch(/^\p{Extended_Pictographic}\uFE0F? Chosen$/u)
   await f.cleanup()
   f.cleanup = await renameSelf.setup(f.ctx)
   f.turn(); f.turn(); f.turn()
   expect(reminders(await f.context())).toHaveLength(0)
   await expect(f.rename({ name: "Automatic" })).rejects.toThrow("user set this session title")
   await f.rename({ name: "Explicit", reason: "manual" })
-  expect(f.records.get("ses_main").title).toBe("Explicit")
+  expect(f.records.get("ses_main").title).toMatch(/^\p{Extended_Pictographic}\uFE0F? Explicit$/u)
 })
 
 test("a requested model-chosen rename replaces and unlocks a user-owned title", async () => {
   await setup()
   await f.rename({ name: "Exact user title", reason: "manual" })
   await f.rename({ name: "Model suggestion", reason: "requested" })
-  expect(f.records.get("ses_main").title).toBe("Model suggestion")
+  expect(f.records.get("ses_main").title).toMatch(/^\p{Extended_Pictographic}\uFE0F? Model suggestion$/u)
   await f.cleanup()
   f.cleanup = await renameSelf.setup(f.ctx)
   await f.rename({ name: "Automatic" })
-  expect(f.records.get("ses_main").title).toBe("Automatic")
+  expect(f.records.get("ses_main").title).toMatch(/^\p{Extended_Pictographic}\uFE0F? Automatic$/u)
 })
 
 test("temporary renames preserve the existing ownership state", async () => {
@@ -115,12 +117,13 @@ test("a rename during native title generation is external; a completed native ti
   // No title response yet: the model is still generating.
   f.records.get("ses_generating").title = "Quick title"
   await f.emit("session.renamed", { sessionID: "ses_generating", title: "Quick title" })
-  expect(f.records.get("ses_generating").title).toBe("Quick title")
+  expect(f.records.get("ses_generating").title).toMatch(/^\p{Extended_Pictographic}\uFE0F? Quick title$/u)
+  expect(f.storage.get("title-owner:ses_generating")).toBe(true)
   f.records.get("ses_main").title = "Native title"
   await f.title("ses_main")
   await f.emit("session.renamed", { sessionID: "ses_main", title: "Native title" })
   expect(f.records.get("ses_main").title).toMatch(/^\p{Extended_Pictographic}.* Native title$/u)
-  expect(f.writes).toHaveLength(1)
+  expect(f.writes).toHaveLength(2)
 })
 
 test("renames of child or foreign sessions are ignored", async () => {
@@ -155,6 +158,21 @@ test("title ownership survives a plugin reload", async () => {
   await f.emit("session.deleted", { sessionID: "ses_main" })
   expect([...f.storage.keys()]).toHaveLength(0)
 })
+
+for (const title of ["Source", "🌱 Source"]) {
+  test(`fork of user-owned ${title} gets a fresh emoji and stays protected`, async () => {
+    await setup()
+    f.records.get("ses_main").title = title
+    f.storage.set("title-owner:ses_main", true)
+    f.records.set("ses_fork", { ...f.records.get("ses_main"), id: "ses_fork", title: `${title} (fork #1)`, fork: { sessionID: "ses_main" } })
+    await f.emit("session.forked", { sessionID: "ses_fork", parentID: "ses_main" })
+    const forkTitle = f.records.get("ses_fork").title
+    expect(forkTitle).toMatch(/^\p{Extended_Pictographic}\uFE0F? Source \(fork #1\)$/u)
+    expect(forkTitle).not.toStartWith("🌱")
+    expect(f.records.get("ses_main").title).toBe(title)
+    await expect(f.rename({ name: "Automatic" }, "ses_fork")).rejects.toThrow("user set this session title")
+  })
+}
 
 test("structured fork events get a fresh prefix and stale title events cannot overwrite edits", async () => {
   await setup()
@@ -243,5 +261,5 @@ test("failed rename does not poison the queue", async () => {
   await expect(f.rename({ name: "First" })).rejects.toBeDefined()
   f.route = undefined
   await f.rename({ name: "Second" })
-  expect(f.records.get("ses_main").title).toBe("Second")
+  expect(f.records.get("ses_main").title).toMatch(/^\p{Extended_Pictographic}\uFE0F? Second$/u)
 })

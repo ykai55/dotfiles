@@ -132,7 +132,7 @@ export default Plugin.define({
 
     const prefixTitle = (sessionID: string, expected: string, fork = false) => {
       const operation = renameQueue.then(async () => {
-        if (await isTitleLocked(sessionID)) {
+        if (!fork && await isTitleLocked(sessionID)) {
           initialTitles.delete(sessionID)
           return
         }
@@ -166,15 +166,16 @@ export default Plugin.define({
 
     const keepEmoji = (sessionID: string, expected: string) => {
       const operation = renameQueue.then(async () => {
-        const emoji = keptEmoji.get(sessionID)
-        if (!emoji || !expected.trim()) return
+        if (!expected.trim() || leadingEmoji(expected)) return
+        const emoji = keptEmoji.get(sessionID) ?? await chooseEmoji(sessionID)
         const current = await ctx.session.get({ sessionID })
         if (current.parentID || current.location.directory !== directory || current.title !== expected) return
-        if (leadingEmoji(expected) || controller.signal.aborted) return
+        if (controller.signal.aborted) return
         const title = `${emoji} ${expected}`
         expectedTitles.set(sessionID, title)
         try {
           await ctx.session.update({ sessionID, title })
+          keptEmoji.set(sessionID, emoji)
           lastTitles.set(sessionID, title)
         } catch (error) {
           expectedTitles.delete(sessionID)
@@ -236,8 +237,8 @@ export default Plugin.define({
           "Keep accurate titles unchanged. Use the user's language and summarize related discussions under a common category.",
           "For a topic shift, wait for 2-3 real user turns, then blend it with a recognizable part of the earlier topic.",
           "Clarifications, tool calls and retries are not topic shifts. Supply a plain title without an emoji prefix.",
-          "Existing emoji prefixes are retained; initial names, topic_shift and emoji=true receive a plugin-selected prefix.",
-          "A title changed outside this plugin, such as the user renaming the session, belongs to the user: no new prefix, its existing emoji is kept, and periodic rename reminders stop.",
+          "Every rename retains the existing emoji prefix or assigns one if missing.",
+          "A title changed outside this plugin, such as the user renaming the session, belongs to the user and periodic rename reminders stop.",
           "Use reason manual only when the user supplied the exact title; it records the title as the user's.",
           "Use reason requested when the user asked you to choose a title; it may replace a user-set title but leaves the result model-managed.",
           "Use reason temporary for an explicitly requested transient title change that must preserve the current ownership state.",
@@ -261,12 +262,10 @@ export default Plugin.define({
             if (locked && args.reason !== "manual" && args.reason !== "requested" && args.reason !== "temporary") {
               throw new Error(`rename_session: the user set this session title (${JSON.stringify(current.title ?? "")}); keep it unless the user explicitly asks to rename, then retry with reason manual for their exact title, requested for a model-chosen title, or temporary for a transient change`)
             }
-            let emoji = leadingEmoji(current.title ?? "")
-            const needsEmoji = !!emoji || !current.title || args.emoji === true || args.reason === "topic_shift"
-            const length = [...segmenter.segment(name)].length + (needsEmoji ? 2 : 0)
-            if (length > MAX_TITLE_LENGTH) throw new Error(`rename_session: final title would be ${length} characters; shorten it to at most ${MAX_TITLE_LENGTH - (needsEmoji ? 2 : 0)}`)
-            if (needsEmoji && !emoji) emoji = await chooseEmoji(context.sessionID)
-            const title = emoji ? `${emoji} ${name}` : name
+            const length = [...segmenter.segment(name)].length + 2
+            if (length > MAX_TITLE_LENGTH) throw new Error(`rename_session: final title would be ${length} characters; shorten it to at most ${MAX_TITLE_LENGTH - 2}`)
+            const emoji = leadingEmoji(current.title ?? "") ?? keptEmoji.get(context.sessionID) ?? await chooseEmoji(context.sessionID)
+            const title = `${emoji} ${name}`
             context.signal.throwIfAborted()
             if (current.title !== title) {
               expectedTitles.set(context.sessionID, title)
@@ -278,7 +277,7 @@ export default Plugin.define({
                 throw error
               }
             }
-            if (emoji) keptEmoji.set(context.sessionID, emoji)
+            keptEmoji.set(context.sessionID, emoji)
             if (!locked && args.reason === "manual") await lockTitle(context.sessionID)
             else if (locked && args.reason === "requested") await unlockTitle(context.sessionID)
             initialTitles.delete(context.sessionID)
@@ -349,7 +348,7 @@ export default Plugin.define({
             if (session.fork && session.title && session.location.directory === directory) {
               lastTitles.set(sessionID, session.title)
               if (await isTitleLocked(session.fork.sessionID)) await lockTitle(sessionID)
-              else await prefixTitle(sessionID, session.title, true)
+              await prefixTitle(sessionID, session.title, true)
             }
           } else if (event.type === "session.status" && event.data.status.type === "idle") {
             const title = initialTitles.get(sessionID)

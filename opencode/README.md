@@ -135,7 +135,7 @@ real user turn. OpenCode's native title agent continues to generate initial titl
   ownership in plugin storage, stops periodic reminders, and rejects automatic
   renames. The session keeps its emoji: a change from outside the tool, such as
   OpenChamber's `work.name` for a lead or the session rename dialog, has the
-  remembered prefix restored when the new title has none, and a new leading
+  remembered prefix restored (or one assigned on the first rename) when the new title has none, and a new leading
   emoji replaces the remembered one. Startup seeds that memory from existing
   titles, so it survives a restart. An exact user-supplied replacement uses
   `reason: "manual"` and remains user-owned; a user request for the model to
@@ -146,8 +146,8 @@ real user turn. OpenCode's native title agent continues to generate initial titl
   hook runs, while the title is still being generated, is not mistaken for a
   native one. Ownership survives plugin reloads and is removed with the session.
 - Fork naming uses `session.forked` and the structured `Session.Info.fork` field.
-  It replaces an inherited emoji while preserving the title body. A fork of a
-  user-owned session keeps the inherited title and ownership.
+  Every fork gets a fresh emoji, even when the source title is plain text or
+  user-owned. The fork preserves the title body and inherits its ownership.
 - Reminders use delivered user-message history with pagination, including turns
   before compaction. Message IDs deduplicate the count; file-only input counts,
   while empty, synthetic, and assistant messages do not. The `context` hook appends
@@ -157,9 +157,8 @@ real user turn. OpenCode's native title agent continues to generate initial titl
   description. Tool continuations retain the reminder until a successful rename
   dismisses that turn.
 - `rename_session({ name, reason?, emoji? })` accepts a plain title. `reason` is
-  `refinement`, `topic_shift`, `requested`, `temporary`, or `manual`. Initial
-  names, `topic_shift`, and `emoji=true` receive a prefix; existing prefixes are
-  preserved. A user-owned title is only changed after explicit user
+  `refinement`, `topic_shift`, `requested`, `temporary`, or `manual`. Every rename
+  preserves the existing emoji or assigns one if missing. A user-owned title is only changed after explicit user
   authorization: `manual` records an exact user-supplied title as user-owned,
   while `requested` applies a model-chosen title and removes ownership.
   `temporary` applies a transient user-authorized change without altering
