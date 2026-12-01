@@ -20,3 +20,6 @@ bin/.downloads/
 
 /void/*
 !/void/AGENTS.md
+
+/local/*
+!/local/.gitkeep
