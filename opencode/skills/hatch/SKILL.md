@@ -1,6 +1,6 @@
 ---
 name: hatch
-description: 将多项目或临时工作区（如 ~/void）中的子目录、一组零散文件或子模块拆出并“孵化”成独立项目，默认迁移到 ~/src/<name>，完成硬编码路径修复、文档整理、Git 初始化与清理、冒烟验证，并将当前 OpenCode 会话目录无缝切换至新项目。当用户说「把这个项目拆出来」「独立成一个项目」「独立运行」「孵化」「hatch」「搬到 ~/src」「从 void 拆出去」「单独建仓库」「split out as standalone project」时使用。不用于同一仓库内的代码重构拆模块，也不用于创建 Git worktree。
+description: 将多项目或临时工作区（如 ~/void）中的子目录、一组零散文件或子模块拆出并“孵化”成独立项目，默认迁移到 ~/src/<name>，完成硬编码路径修复、文档整理、Git 初始化与清理、冒烟验证；若运行在 Orca 中，同时将新项目注册到 Orca 并激活工作区，最后将当前 OpenCode 会话目录切换至新项目。当用户说「把这个项目拆出来」「独立成一个项目」「独立运行」「孵化」「hatch」「搬到 ~/src」「从 void 拆出去」「单独建仓库」「split out as standalone project」时使用。不用于同一仓库内的代码重构拆模块，也不用于创建 Git worktree。
 ---
 
 # Hatch（项目孵化独立）
@@ -103,9 +103,27 @@ description: 将多项目或临时工作区（如 ~/void）中的子目录、一
 - 优先使用项目自带脚本、构建或测试命令（`npm run build` / `pytest` / `cargo check` / `go test` / `make` / `bash -n` / `--help` 等）。
 - **避免副作用**：如果项目本身会操作线上服务、写 NAS、发消息或修改系统配置，只做无副作用验证（语法检查、类型检查、构建、单元测试、`--help` 或 `--dry-run`），不要触发真实副作用，并在汇报中如实说明验证边界。
 
-### 5. 切换当前 OpenCode 会话目录
+### 5. 注册并切换到 Orca 项目（运行在 Orca 中时执行）
 
-所有文件改动、Git 操作和验证全部完成后，作为**最后一个工具动作**将当前会话切换到新项目目录：
+通过环境变量 `ORCA_AGENT_SESSION_ID` 或 `ORCA_CLI_COMMAND` 判断当前是否运行在 Orca 中（同时确认 `orca` CLI 可用）。若不在 Orca 中，跳过本步。
+
+1. **将新项目注册到 Orca**（若已注册则跳过）：
+   ```bash
+   orca repo show --repo path:<dst> --json >/dev/null 2>&1 \
+     || orca repo add --path <dst> --kind git --json
+   ```
+   若目标目录因特殊原因未初始化 Git，将 `--kind git` 改为 `--kind folder`。
+2. **激活新工作区**：
+   ```bash
+   orca worktree activate --worktree path:<dst> --json
+   ```
+3. **关于 Orca 会话归属**：
+   - Orca CLI 暂不支持将已有 Orca Chat 会话原地迁移到另一个工作区，不得修改运行中的 `~/.config/orca/agent-session-domain.db`。
+   - 下一步执行 `tools.opencode.session.move` 后，底层 OpenCode 会话（`$OPENCODE_SESSION_ID`）的目录会归属到 `<dst>`，因此在 Orca 新项目工作区的 OpenCode 历史会话列表中即可直接 Resume 原会话保留完整上下文；在最终汇报中给出会话 ID 以便用户恢复并关闭旧工作区的原标签页。
+
+### 6. 切换当前 OpenCode 会话目录
+
+所有文件改动、Git 操作、验证和 Orca 项目注册全部完成后，作为**最后一个工具动作**将当前会话切换到新项目目录：
 
 在 `execute` 工具中调用（省略 `sessionID` 即移动当前会话）：
 
@@ -117,11 +135,13 @@ await tools.opencode.session.move({ directory: "<绝对路径，例如 /home/kai
 - `tools.opencode.session.move` 会在下一个安全边界生效，**绝不要在同一次 `execute` 调用中接着运行依赖目标目录的其他工具**。
 - 如果当前运行环境未提供 `tools.opencode.session.move`，跳过此步，并在最终汇报中给出新目录路径，提示用户手动切换。
 
-### 6. 最终汇报
+### 7. 最终汇报
 
 汇报内容简明自包含，涵盖：
 - **新路径与原位置**：已迁移至 `~/src/<name>`，原路径已移除。
 - **路径与环境调整**：修改了哪些硬编码路径/软链/环境；若存在项目外部的 cron、systemd、launchd 或脚本仍指向旧路径，明确列出提醒处理。
 - **Git 状态**：保留原历史还是新建仓库并完成初始提交，以及 `.gitignore` 排除了哪些本地/敏感文件。
 - **冒烟验证**：执行了哪些命令及结果（如有副作用限制只做静态/构建检查也写明）。
-- **会话状态**：当前会话已切至新目录，可直接继续开发。
+- **会话与 Orca 状态**：
+  - 当前 OpenCode 会话已切至新目录；
+  - 若运行在 Orca 中，说明新项目已注册并激活，并附上当前 OpenCode 会话 ID（`$OPENCODE_SESSION_ID`），方便在 Orca 新项目下直接 Resume 原会话并关闭旧工作区标签页。
