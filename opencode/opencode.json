@@ -8,15 +8,21 @@
     "/Users/bytedance/dotfiles/opencode/plugins/gpt-imagegen"
   ],
   "mcp": {
-    "tmux": {
-      "type": "local",
-      "command": [
-        "npx",
-        "-y",
-        "tmux-mcp",
-        "--shell-type=fish"
-      ],
-      "enabled": true
+    "servers": {
+      "tmux": {
+        "type": "local",
+        "command": [
+          "npx",
+          "-y",
+          "tmux-mcp",
+          "--shell-type=fish"
+        ]
+      },
+      "home_assistant": {
+        "type": "remote",
+        "url": "{file:~/.config/opencode/secrets/ha-mcp-url}",
+        "oauth": false
+      }
     }
   },
   "permission": {
