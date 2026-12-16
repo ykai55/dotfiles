@@ -1,7 +1,7 @@
 ---
 name: bambu-studio-3mf
-version: 1.0.0
-description: "拓竹（Bambu Studio）`.3mf` 3D 打印工程的创建、多盘迭代维护、设备与耗材匹配及切片验收规范。当用户要求生成、更新、打包、排盘、配置多色/异料支撑/叠打或排查拓竹 `.3mf` 工程问题（含 X2D/H2D 双喷嘴与 AMS 场景）时使用。"
+version: 1.1.0
+description: "拓竹（Bambu Studio）`.3mf` 3D 打印工程的创建、多盘迭代维护、设备与耗材匹配、切片验收，以及通过 Home Assistant + 局域网 FTPS 远程提交打印、摄像头空板复核、打印巡检防炒面急停与 AMS 远程烘干规范。当用户要求生成/更新/排盘 `.3mf`、配置多色/异料支撑/叠打、排查切片问题、提交打印任务、盯盘巡检或控制 AMS 烘干时使用。"
 ---
 
 # 拓竹（Bambu Studio）`.3mf` 工程维护规范
@@ -65,7 +65,7 @@ description: "拓竹（Bambu Studio）`.3mf` 3D 打印工程的创建、多盘�
 3. **双喷嘴机型（如 X2D / H2D）专属规范**：
    - 严守副喷嘴有效打印区 `extruder_printable_area`（如 X2D 副喷嘴从 `X >= 20.5 mm` 起算）。
    - 速度配置（`sparse_infill_speed`、`inner_wall_speed`、`initial_layer_infill_speed` 等）为 **6 元素数组**（前 3 项对应 1 号喷嘴、后 3 项对应 2 号喷嘴），写单值或 2 元素数组会被忽略或错位。
-   - 多盘默认按 3 列、`307.2 mm`（`256 × 1.2`）网格排布；增删盘位时同步维护 `wipe_tower_x` / `wipe_tower_y` 与 `Metadata/filament_sequence.json`。
+   - 多盘网格列数为 `cols = ceil(sqrt(N))`（`<= 9` 盘为 3 列、`10~16` 盘自动切为 **4 列**），步距 `307.2 mm`（`256 × 1.2`）；增删盘位导致列数变化时须同步重算所有盘的 `origin_x/y`，并维护 `wipe_tower_x` / `wipe_tower_y` 与 `Metadata/filament_sequence.json`。
    - **逐件打印（`by object`）会自动禁用多色擦料塔**；需要擦料塔保换色质量的盘位应保持逐层打印（`by layer`）。
 4. **多色首层、细尖与顶面质量**：
    - `initial_layer_line_width` 仅在**全局配置**生效（写在对象上会被忽略）；首层精细图案/细尖可配 `initial_layer_line_width = "0.40"` + 对象级 `elefant_foot_compensation = "0"`、`min_bead_width = "50%"`、`min_feature_size = "15%"`。
@@ -89,3 +89,42 @@ description: "拓竹（Bambu Studio）`.3mf` 3D 打印工程的创建、多盘�
    - 核对所有零件、裙边、擦料塔的实际坐标均在可用热床范围内（含副喷嘴 `X >= 20.5 mm` 且 `<= 256 mm`）且无重叠；
    - 核对首层耗材打印顺序、冲刷量（`M620.10 ... L...`）与关键层实际速度（`G1 F...`）；
    - 核对导出 `.3mf` 里的 `different_settings_to_system` 已覆盖所有修改字段，确保桌面端打开后完整生效。
+
+---
+
+## 六、远程提交打印、巡检急停与 AMS 烘干规范
+
+当本机已配置打印机局域网凭据与 Home Assistant（`bambu_lab` 集成）时，可按以下标准流程远程操作打印机；若未配置或访问不到，改由用户在桌面端发送，切勿硬编码或猜凭据。
+
+### 1. 凭据发现与安全底线
+- 优先从本机私有凭据目录（如 `~/.config/opencode/secrets/` 下的打印机配置 JSON、Access Code 文件、Home Assistant Token 文件）动态读取地址、设备 ID 与鉴权凭据。
+- **严禁**在对话输出、日志、脚本或任何 Git 仓库中打印、回显或提交明文 Access Code、Token、内网 IP 或设备序列号。
+- 涉及实体名、通知服务名与设备 ID 时，优先调用 Home Assistant REST API（`/api/states`、`/api/services`、`/api/template`）实时查询发现，不写死特定设备标识。
+
+### 2. 打印前强制安全复核（不可跳过）
+未经用户确认且未通过以下检查，**严禁直接下发打印任务**：
+1. **打印机空闲无报错**：确认 `print_status` 为 `idle` / `finish` 且 `hms_errors == off`。
+2. **摄像头肉眼确认空板**：先通过 HA 打开仓灯（`light.<prefix>_chamber_light`），拉取 `/api/camera_proxy/camera.<prefix>_camera` 快照并**实际看图确认热床完全清空**；若热床上仍有未取出的旧打印件，立即中止并展示照片请用户清板。
+3. **外置存储就绪检查**：确认 `sd_card_status == normal`。**注意**：X2D / H2D 等机型的局域网 FTPS（端口 `990`）只挂载外置 U 盘/存储卡，不挂载机身内置 eMMC；若 `sd_card_status == missing`，FTPS 会报 `553 Could not create file`，此时需提醒用户插 U 盘或改用桌面端发送。
+4. **耗材槽位核对**：回读各 AMS 槽位的实际材质与颜色，与切片文件 `Metadata/slice_info.config` 中的 `<filament id="...">` 逐一对齐。
+
+### 3. 上传切片与启动打印流程
+1. **导出单盘可打切片**：用 `bambu-studio --slice <plate> --outputdir <dir> --export-3mf <name>.gcode.3mf <project>.3mf` 生成切片包（注意 `--export-3mf` 接收相对 `--outputdir` 的文件名）。
+2. **Implicit FTPS 上传**：使用 `curl -sS -k --user "bblp:<access_code>" -T <local>.gcode.3mf ftps://<printer_ip>:990/<remote>.gcode.3mf` 上传到打印机外置存储，并复核远端文件大小一致。
+3. **调用 HA 启动打印**：调用 `POST /api/services/bambu_lab/print_project_file`，传入 `device_id`、`filepath`、`plate`（与 `.gcode.3mf` 内 `Metadata/plate_<N>.gcode` 一致）、`use_ams: true`、`ams_mapping` 以及必要的校准项（通常开启 `bed_leveling`、`flow_cali`、`layer_inspect`）。
+   - **`ams_mapping` 槽位换算规则**：按工程耗材槽 0-based 索引排列，每个位置填物理槽号 `ams_idx * 4 + tray_idx`（如 AMS 1 的 A1=0、A3=2，AMS 2 的 B1=4），未使用槽填 `-1`。
+4. **开机回读确认**：等待数秒后复核 `print_status` 变为 `prepare` / `running`、`hms_errors == off`，并检查 `task_name` 属性里的实际 `ams_mapping` 与预期 100% 一致。
+
+### 4. 打印中定时巡检、防炒面急停与 HA 通知
+- **定时巡检**：开打后按用户要求（常规每 **15 分钟**，可在最后几分钟改短定时器收尾）周期巡检：拉取层数、进度、剩余时间、HMS 状态，并**抓拍实时摄像头照片肉眼核查**是否存在炒面、脱板、翘边、喷嘴挂坨或严重拉丝。
+- **异常自动处置**：一旦确认炒面/脱板/严重异常或出现 HMS 报错：
+  1. 立刻调用 HA `POST /api/services/button/press` 触发 `button.<prefix>_pause` 暂停打印；
+  2. 立刻通过 HA 推送高优告警通知，并取消后续巡检定时任务，向用户附上异常照片与状态说明。
+- **完工收尾**：确认进度 `100%` / `finish` 且降床后，抓拍最终成品照，通过 HA 推送完工通知并取消巡检定时任务。
+- **HA 通知通道避坑**：优先查询 `/api/services` 中的 `notify` 域，定向推送到当前活跃的 `notify.mobile_app_*` 与 `notify.persistent_notification`；**慎用 `notify.notify` 全局广播**（若 HA 中残留已停用/离线旧手机，`notify.notify` 容易直接返回 HTTP 500 导致推送失败）。
+
+### 5. AMS 远程烘干安全规范
+- 通过 HA `bambu_lab.start_filament_drying`（参数 `device_id`、`temp`、`rotate_tray`、`duration` 小时）和 `stop_filament_drying` 控制（注意 `device_id` 须取**对应 AMS 设备本身的 `device_id`**，可用 HA `/api/template` 查 `{{ device_id('sensor.<prefix>_ams_1_humidity') }}`，不要误传打印机主设备 ID）。
+- **混装材质温度红线**：开烘前必须核对**该 AMS 箱内全部 4 个槽位的材质**。只要箱内混装了 PLA，烘干温度**绝不可超过 `55°C`**（按 PETG 标准的 `65°C` 烘会把同箱 PLA 烤软粘连）；若需 `65°C` 烘 PETG，必须先请用户物理取出同箱 PLA。
+- **料头与滚筒旋转**：若料丝仍插在进料口未拔出，必须将 `rotate_tray` 设为 `false`（静态烘干）；仅在用户确认已退料头并卡好料盘时才开启 `rotate_tray = true`。
+- **启动后复核**：调用后复核 `binary_sensor.<prefix>_ams_<N>_drying == on` 及温度上升、剩余时间生效、无 HMS 报错。
