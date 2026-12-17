@@ -1,7 +1,7 @@
 ---
 name: bambu-studio-3mf
-version: 1.1.0
-description: "拓竹（Bambu Studio）`.3mf` 3D 打印工程的创建、多盘迭代维护、设备与耗材匹配、切片验收，以及通过 Home Assistant + 局域网 FTPS 远程提交打印、摄像头空板复核、打印巡检防炒面急停与 AMS 远程烘干规范。当用户要求生成/更新/排盘 `.3mf`、配置多色/异料支撑/叠打、排查切片问题、提交打印任务、盯盘巡检或控制 AMS 烘干时使用。"
+version: 1.3.0
+description: "拓竹（Bambu Studio）`.3mf` 3D 打印工程的创建、从 MakerWorld 下载模型、多盘迭代维护、设备与耗材匹配、切片验收，以及通过 Home Assistant + 局域网 FTPS 远程提交打印、摄像头空板复核、打印巡检防炒面急停与 AMS 远程烘干规范。当用户要求下载 MakerWorld 模型、生成/更新/排盘 `.3mf`、配置多色/异料支撑/叠打、排查切片问题、提交打印任务、盯盘巡检或控制 AMS 烘干时使用。"
 ---
 
 # 拓竹（Bambu Studio）`.3mf` 工程维护规范
@@ -116,7 +116,8 @@ description: "拓竹（Bambu Studio）`.3mf` 3D 打印工程的创建、多盘�
 4. **开机回读确认**：等待数秒后复核 `print_status` 变为 `prepare` / `running`、`hms_errors == off`，并检查 `task_name` 属性里的实际 `ams_mapping` 与预期 100% 一致。
 
 ### 4. 打印中定时巡检、防炒面急停与 HA 通知
-- **定时巡检**：开打后按用户要求（常规每 **15 分钟**，可在最后几分钟改短定时器收尾）周期巡检：拉取层数、进度、剩余时间、HMS 状态，并**抓拍实时摄像头照片肉眼核查**是否存在炒面、脱板、翘边、喷嘴挂坨或严重拉丝。
+- **默认自动开启定时巡检**：凡是通过远程流程成功启动打印并完成开机回读确认后，**默认自动挂载定时巡检任务**（无需再等用户确认是否开启，除非用户明确表示不需要巡检）。
+- **巡检周期与内容**：常规每 **15 分钟**巡检一次（接近尾声时可在最后几分钟改短定时器收尾）：拉取层数、进度、剩余时间、HMS 状态，并**抓拍实时摄像头照片肉眼核查**是否存在炒面、脱板、翘边、喷嘴挂坨或严重拉丝。
 - **异常自动处置**：一旦确认炒面/脱板/严重异常或出现 HMS 报错：
   1. 立刻调用 HA `POST /api/services/button/press` 触发 `button.<prefix>_pause` 暂停打印；
   2. 立刻通过 HA 推送高优告警通知，并取消后续巡检定时任务，向用户附上异常照片与状态说明。
@@ -128,3 +129,26 @@ description: "拓竹（Bambu Studio）`.3mf` 3D 打印工程的创建、多盘�
 - **混装材质温度红线**：开烘前必须核对**该 AMS 箱内全部 4 个槽位的材质**。只要箱内混装了 PLA，烘干温度**绝不可超过 `55°C`**（按 PETG 标准的 `65°C` 烘会把同箱 PLA 烤软粘连）；若需 `65°C` 烘 PETG，必须先请用户物理取出同箱 PLA。
 - **料头与滚筒旋转**：若料丝仍插在进料口未拔出，必须将 `rotate_tray` 设为 `false`（静态烘干）；仅在用户确认已退料头并卡好料盘时才开启 `rotate_tray = true`。
 - **启动后复核**：调用后复核 `binary_sensor.<prefix>_ams_<N>_drying == on` 及温度上升、剩余时间生效、无 HMS 报错。
+
+---
+
+## 七、从 MakerWorld 下载模型流程（Orca 内置浏览器）
+
+当用户提供 `makerworld.com.cn/models/<id>` 或 `makerworld.com/models/<id>` 链接要求直接下载 `.3mf` 并打印时，按以下流程执行：
+
+1. **不要直接用 `curl` / `urllib` 拉取**：
+   - MakerWorld 网页受 Cloudflare 反爬保护且下载 `.3mf` 需要登录态，裸 HTTP 请求会被拦截；也不要盲目依赖外接 Chrome DevTools（用户可能未开远程调试）。
+2. **优先使用 Orca 内置浏览器 CLI（`orca`）复用登录态**：
+   - 先用 `orca tab create --url "<model_url>" --json` 打开模型页，获取稳定的 `browserPageId`；
+   - 用 `orca tab show --page <id> --json` 与 `orca snapshot --page <id>` 检查加载状态：
+     - 若页面出现 Cloudflare 人机验证或未登录拦截，**严禁尝试自动破解或绕过验证**，直接提醒用户在可见的 Orca 浏览器标签页内手动通过验证/登录后再继续；
+     - 若已正常加载到模型详情页，从 `snapshot` 中提取模型标题、作者说明（如组装/吹风机折弯等注意事项）、打印配置列表（层高、盘数、耗时、机型适配）及「下载 3MF」按钮对应的 element ref（如 `e327`）。
+3. **下载原件并解包核查**：
+   - 使用 `orca download --selector <ref> --path <project_dir>/<name>-original.3mf --page <id> --json` 将原始 `.3mf` 保存到项目目录，**保留原件不直接覆盖**；
+   - 解包检查 `Metadata/project_settings.config`、`Metadata/model_settings.config`、网格 `3D/Objects/*.model` 中的 `paint_color`（多色涂装槽位编码：`4`=槽1、`8`=槽2、`0C`=槽3、`1C`=槽4、`2C`=槽5、`3C`=槽6）以及各盘预览图 `Metadata/plate_*.png`；
+   - 对照本机实时 AMS 耗材余量与颜色，向用户汇报各盘零件、用色、是否带支撑及预估耗时，确认选盘与配色后再适配本机型并切片。
+4. **跨机型转换 `.3mf` 注意事项（如 X1 → X2D）**：
+   - **切勿直接用 `bambu-studio --load-settings` 传入未展平的系统子 JSON**（CLI 不会递归继承父模板，易导致 `change_filament_gcode` 为空、换色指令丢失）；
+   - 应以本机已有完整展平的 X2D `Metadata/project_settings.config` 为底板重置工艺参数，重设耗材槽位时同步维护 `filament_colour`、`filament_multi_colour`、`filament_ids`、6 倍展开的 `filament_self_index`（`1..N` 各重复 6 次）及 `flush_volumes_matrix`（`2 × N × N`），并用真实切片与 G-code 回读确认 `M620` 冲刷和温度指令完整生效。
+5. **回退路径**：
+   - 若当前环境没有 `orca` CLI 或 Orca 浏览器未登录且无法现场操作，再请用户通过桌面浏览器 / Bambu Studio / Bambu Handy 手动下载 `.3mf` 并提供本地路径。
