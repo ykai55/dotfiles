@@ -12,13 +12,19 @@ short-lived FTPS connections for file transfer and wraps the local slicer CLI.
 
 import argparse
 import ftplib
+import hashlib
 import json
 import os
 import shutil
 import ssl
 import subprocess
 import sys
+import tempfile
+import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
+
+from project import inspect, preflight, validate
 
 DEFAULT_CONFIG_PATH = Path("~/.config/opencode/secrets/bambu-printer.json")
 DEFAULT_ACCESS_CODE_PATH = Path("~/.config/opencode/secrets/bambu-access-code")
@@ -135,6 +141,14 @@ def connect_ftps(cfg: dict) -> ImplicitFTPTLS:
     ctx.verify_mode = ssl.CERT_NONE
     ftp = ImplicitFTPTLS(context=ctx)
     ftp.connect(ip, port, timeout=15)
+    pin = cfg.get("ftps_cert_sha256")
+    if pin is not None:
+        actual = hashlib.sha256(ftp.sock.getpeercert(binary_form=True)).hexdigest()
+        if actual != str(pin).lower().replace(":", ""):
+            ftp.close()
+            raise SystemExit("FTPS certificate changed; verify printer identity before reconnecting")
+    else:
+        print("Warning: FTPS identity not pinned; trusted LAN only", file=sys.stderr)
     ftp.login("bblp", code)
     ftp.prot_p()
     return ftp
@@ -158,9 +172,8 @@ def cmd_ls(args):
     cfg = load_config(args.config)
     ftp = connect_ftps(cfg)
     try:
-        lines: list[str] = []
         target = args.path or "/"
-        ftp.retrlines(f"LIST {target}", lines.append)
+        lines = _listing(ftp, target)
         if not lines:
             print(f"(empty: {target})")
         else:
@@ -175,17 +188,48 @@ def cmd_upload(args):
     src = Path(args.file).expanduser().resolve()
     if not src.is_file():
         raise SystemExit(f"File not found: {src}")
+    if args.plate < 1 or validate(src, args.plate)["sha256"] != args.sha256.lower():
+        raise SystemExit("Expected an approved single-plate slice with matching SHA-256")
     remote_name = args.remote_name or src.name
     remote_dir = args.dir.rstrip("/")
+    if (not remote_name.endswith(".gcode.3mf") or "/" in remote_name
+            or ".." in remote_dir.split("/") or any(c in remote_name + remote_dir for c in "\r\n\\")):
+        raise SystemExit("Invalid remote path")
     remote_path = f"{remote_dir}/{remote_name}" if remote_dir else f"/{remote_name}"
 
     ftp = connect_ftps(cfg)
     try:
+        if any(line.split(maxsplit=8)[-1] == remote_name for line in _listing(ftp, remote_dir)):
+            raise SystemExit("Remote filename exists; choose a new name")
+        sent = hashlib.sha256()
         with src.open("rb") as fh:
-            ftp.storbinary(f"STOR {remote_path}", fh, blocksize=65536)
-        print(f"Uploaded {src.name} -> {remote_path}")
+            ftp.storbinary(f"STOR {remote_path}", fh, blocksize=65536, callback=sent.update)
+        size = ftp.size(remote_path)
+        if size != src.stat().st_size or sent.hexdigest() != args.sha256.lower():
+            raise SystemExit("Upload verification failed; do not print")
+        print(json.dumps({"remote": remote_path, "verified_bytes": size, "sent_sha256": sent.hexdigest()}))
     finally:
         ftp.quit()
+
+
+def _listing(ftp, directory):
+    lines = []
+    ftp.retrlines(f"LIST {directory or '/'}", lines.append)
+    return [line for line in lines if line.strip()]
+
+
+def cmd_project(args):
+    if args.cmd == "inspect":
+        result = inspect(args.file)
+    else:
+        if args.cmd == "preflight" and args.plate < 1:
+            raise SystemExit("Select one plate")
+        result = validate(args.file, args.plate)
+        if args.cmd == "preflight":
+            result["blockers"] = preflight(result, json.load(sys.stdin))
+    print(json.dumps(result, ensure_ascii=False))
+    if result.get("blockers"):
+        raise SystemExit(1)
 
 
 def build_slice_command(
@@ -232,26 +276,33 @@ def cmd_slice(args):
     out_dir.mkdir(parents=True, exist_ok=True)
     out_name = args.output_name or (src.stem + ".gcode.3mf")
 
-    cmd = build_slice_command(
-        slicer=slicer,
-        src=src,
-        out_dir=out_dir,
-        out_name=out_name,
-        plate=args.plate,
-        arrange=args.arrange,
-        settings=args.settings,
-        filaments=args.filaments,
-    )
-    print("Running:", " ".join(cmd))
-    res = subprocess.run(cmd)
-    if res.returncode != 0:
-        raise SystemExit(res.returncode)
-    print(f"Sliced 3MF ready: {out_dir / out_name}")
+    dest = out_dir / out_name
+    if (args.plate < 0 or Path(out_name).name != out_name or not out_name.endswith(".gcode.3mf")
+            or dest.exists()):
+        raise SystemExit("Use a new .gcode.3mf filename and nonnegative plate")
+    with tempfile.TemporaryDirectory(dir=out_dir) as tmp:
+        cmd = build_slice_command(slicer, src, Path(tmp), out_name, args.plate,
+                                  args.arrange, args.settings, args.filaments)
+        with tempfile.TemporaryFile() as log:
+            proc = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT)
+            log.seek(0)
+            issues = 0
+            for line in log:
+                if any(tag in line.lower() for tag in (b"[error]", b"[warning]", b"[fatal]")):
+                    issues += 1
+                print(line.decode(errors="replace").rstrip(), file=sys.stderr)
+            proc.check_returncode()
+        output = Path(tmp) / out_name
+        result = validate(output, args.plate)
+        os.link(output, dest)
+    print(json.dumps({"output": str(dest), "log_issues": issues, **result}, ensure_ascii=False))
+    if issues:
+        raise SystemExit("Slice produced diagnostics; review the log before use")
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="bambu-lan",
+        prog="bambu_lan.py",
         description="Bambu Lab LAN-mode local slice and FTPS helper",
     )
     parser.add_argument(
@@ -269,9 +320,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_up = sub.add_parser("upload", help="Upload a sliced .gcode.3mf via FTPS")
     p_up.add_argument("file", help="Local .gcode.3mf path")
+    p_up.add_argument("--plate", type=int, required=True)
+    p_up.add_argument("--sha256", required=True)
     p_up.add_argument("--dir", default="/", help="Remote directory (default: /)")
     p_up.add_argument("--remote-name", help="Override filename on printer")
     p_up.set_defaults(func=cmd_upload)
+
+    for name in ("inspect", "validate", "preflight"):
+        subcmd = sub.add_parser(name)
+        subcmd.add_argument("file", type=Path)
+        if name != "inspect":
+            subcmd.add_argument("--plate", type=int, default=0, required=name == "preflight")
+        subcmd.set_defaults(func=cmd_project)
 
     p_slice = sub.add_parser("slice", help="Slice a 3MF/STL using local slicer CLI")
     p_slice.add_argument("input", help="Input .3mf or .stl file")
@@ -290,7 +350,11 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    args.func(args)
+    try:
+        args.func(args)
+    except (ValueError, KeyError, OSError, zipfile.BadZipFile, ET.ParseError,
+            ftplib.Error, subprocess.CalledProcessError) as exc:
+        parser.error(str(exc))
     return 0
 
 
