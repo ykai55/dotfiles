@@ -45,8 +45,19 @@ def validate(path, plate=0):
     if plate < 0:
         raise ValueError("Invalid plate")
     with ZipFile(path) as z:
-        if len(set(z.namelist())) != len(z.namelist()) or z.testzip():
+        names = z.namelist()
+        if len(set(names)) != len(names) or z.testzip():
             raise ValueError("Corrupt or ambiguous ZIP")
+        project_cfg = {}
+        if "Metadata/project_settings.config" in names:
+            project_cfg = json.loads(z.read("Metadata/project_settings.config"))
+            start_gcode = project_cfg.get("machine_start_gcode")
+            if isinstance(start_gcode, str) and (
+                not re.search(r"\bG28\b", start_gcode)
+                or not re.search(r"\bM(?:10[49]|1[49]0)\b", start_gcode)
+            ):
+                raise ValueError("Truncated or stub machine_start_gcode")
+        printer_model = str(project_cfg.get("printer_model") or "")
         root = read_xml(z, "Metadata/slice_info.config")
         warnings = [w.attrib for w in root.iter() if w.tag.lower() in ("warning", "error")]
         if warnings:
@@ -75,24 +86,81 @@ def validate(path, plate=0):
                 raise ValueError(f"Plate {idx}: missing extrusion or G-code")
             digest = hashlib.md5(usedforsecurity=False)
             extrudes = False
+            has_home = False
+            max_nozzle_temp = 0.0
+            has_bed_heat = False
+            max_bed_temp = 0.0
+            has_ams_load = False
+            has_layer_progress = False
             with z.open(name) as gcode:
                 for line in gcode:
                     digest.update(line)
-                    if not extrudes and re.match(rb"^\s*G0?[123]\s+[^;]*\bE[0-9.]", line):
+                    if not has_layer_progress and (b"; CHANGE_LAYER" in line or b"; layer num/" in line):
+                        has_layer_progress = True
+                    code_part = line.split(b";", 1)[0]
+                    if not code_part.strip():
+                        continue
+                    if not extrudes and re.match(rb"^\s*G0?[123]\s+.*\bE[0-9.]", code_part):
                         extrudes = True
+                    if not has_home and re.match(rb"^\s*G28(?:\s|$)", code_part):
+                        has_home = True
+                    if not has_ams_load and re.match(rb"^\s*M620(?:\s|$)", code_part):
+                        has_ams_load = True
+                    if not has_layer_progress and re.match(rb"^\s*M73(?:\s|$)", code_part):
+                        has_layer_progress = True
+                    m_nozzle = re.match(rb"^\s*M10[49]\b.*\bS(\d+(?:\.\d+)?)", code_part)
+                    if m_nozzle:
+                        temp = float(m_nozzle.group(1))
+                        if temp > max_nozzle_temp:
+                            max_nozzle_temp = temp
+                    m_bed = re.match(rb"^\s*M1[49]0\b.*\bS(\d+(?:\.\d+)?)", code_part)
+                    if m_bed:
+                        has_bed_heat = True
+                        temp = float(m_bed.group(1))
+                        if temp > max_bed_temp:
+                            max_bed_temp = temp
             if not extrudes:
                 raise ValueError(f"Plate {idx}: no extrusion moves")
-            if name + ".md5" in z.namelist() and digest.hexdigest() != z.read(name + ".md5").decode().strip().lower():
+            if not has_home:
+                raise ValueError(f"Plate {idx}: missing homing command (G28)")
+            if max_nozzle_temp < 150.0:
+                raise ValueError(f"Plate {idx}: missing nozzle heating (M104/M109 >= 150C)")
+            if not has_bed_heat:
+                raise ValueError(f"Plate {idx}: missing bed heating command (M140/M190)")
+            load_times = []
+            for f in filaments:
+                if f.get("total_load_time") is not None:
+                    load_times.append(float(f["total_load_time"]))
+            if load_times and max(load_times) <= 0.0 and not has_ams_load:
+                raise ValueError(f"Plate {idx}: missing AMS load (M620) and total_load_time is 0")
+            if printer_model.startswith("Bambu Lab") and any(f.get("tray_info_idx") for f in filaments) and not has_ams_load:
+                raise ValueError(f"Plate {idx}: Bambu slice missing filament load command (M620)")
+            if name + ".md5" in names and digest.hexdigest() != z.read(name + ".md5").decode().strip().lower():
                 raise ValueError(f"Plate {idx}: G-code checksum mismatch")
-            results.append({"plate": idx, "seconds": attrs.get("prediction"), "grams": attrs.get("weight"),
-                            "support": attrs.get("support_used"), "filaments": filaments})
-        if not files or files != {p for p in z.namelist() if p.lower().endswith(".gcode")}:
+            results.append({
+                "plate": idx, "seconds": attrs.get("prediction"), "grams": attrs.get("weight"),
+                "support": attrs.get("support_used"), "filaments": filaments,
+                "checks": {
+                    "has_home": has_home,
+                    "max_nozzle_temp": max_nozzle_temp,
+                    "has_bed_heat": has_bed_heat,
+                    "max_bed_temp": max_bed_temp,
+                    "has_ams_load": has_ams_load,
+                    "has_layer_progress": has_layer_progress,
+                },
+            })
+        if not files or files != {p for p in names if p.lower().endswith(".gcode")}:
             raise ValueError("G-code and slice metadata disagree")
     sha = hashlib.sha256()
     with path.open("rb") as f:
         for block in iter(lambda: f.read(1024**2), b""):
             sha.update(block)
-    return {"sha256": sha.hexdigest(), "plates": results}
+    report = {"sha256": sha.hexdigest(), "plates": results}
+    if printer_model:
+        report["printer_model"] = printer_model
+    if project_cfg.get("curr_bed_type"):
+        report["curr_bed_type"] = project_cfg["curr_bed_type"]
+    return report
 
 
 def preflight(report, snapshot):
@@ -128,7 +196,18 @@ def preflight(report, snapshot):
             if not a or a != b:
                 blockers.append(f"slot {slot}: check {key}")
         grams = tray.get("remaining_weight_g")
-        if type(grams) not in (int, float) or not math.isfinite(grams) or grams < float(f["used_g"]):
+        used_g = float(f["used_g"])
+        if type(grams) in (int, float) and math.isfinite(grams):
+            if grams < used_g:
+                blockers.append(f"slot {slot}: low or unknown remaining weight")
+        elif (tray.get("remain_enabled") is True
+              and type(tray.get("remain")) in (int, float)
+              and math.isfinite(tray["remain"])
+              and 0 <= tray["remain"] <= 100):
+            # Conservative RFID estimate: 1 kg standard spool with 20% safety margin (8 g per 1%)
+            if tray["remain"] < 5 or tray["remain"] * 8.0 < used_g:
+                blockers.append(f"slot {slot}: low or unknown remaining weight")
+        else:
             blockers.append(f"slot {slot}: low or unknown remaining weight")
     if any(i not in used and v != -1 for i, v in enumerate(mapping)):
         blockers.append("unused mapping must be -1")

@@ -1,5 +1,4 @@
 """Read Studio user presets or prepare a separate, non-overwriting import draft."""
-import argparse
 import json
 from pathlib import Path
 import re
@@ -52,29 +51,3 @@ def draft(base, name, fid, vendor, out):
         json.dump(data, f, ensure_ascii=False, indent=2)
         f.write("\n")
     return {"draft": name, "imported": False}
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    cmds = parser.add_subparsers(dest="command", required=True)
-    for action in ("list", "mapping"):
-        cmd = cmds.add_parser(action)
-        cmd.add_argument("--root", type=Path)
-        cmd.add_argument("--id")
-    cmd = cmds.add_parser("draft")
-    cmd.add_argument("base", type=Path)
-    cmd.add_argument("--name", required=True)
-    cmd.add_argument("--vendor", required=True)
-    cmd.add_argument("--id", required=True)
-    cmd.add_argument("--out", required=True, type=Path)
-    args = parser.parse_args()
-    try:
-        if args.command == "draft":
-            result = draft(args.base, args.name, args.id, args.vendor, args.out)
-        else:
-            result = catalog(args.root, args.id)
-            if args.command == "mapping":
-                result = mapping(result)
-        print(json.dumps(result, ensure_ascii=False))
-    except (ValueError, OSError) as exc:
-        parser.error(str(exc))

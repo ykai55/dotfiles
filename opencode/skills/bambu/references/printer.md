@@ -1,33 +1,36 @@
 # 设备连接与控制
 
-先运行内置脚本：
+直接运行 `python3 scripts/bambu.py <命令>`。通过本机私有 URL 连接 HA MCP，按配置的实体前缀一次读取状态。输出 JSON；控制默认仅预览。脚本没有参数时用 `--help` 查用法。
 
 ```bash
-python3 scripts/bambu_lan.py info
+python3 scripts/bambu.py progress
+python3 scripts/bambu.py camera
 ```
 
-返回本机配置的名称、IP、端口、HA 设备 ID、实体前缀和访问码配置标志。该标志不证明登录成功。未配置时用 HA MCP 的 `ha_search` 发现设备与实体，多设备时确认目标。`python3 scripts/bambu_lan.py ls` 仅用于授权的 FTPS 连通性和目录检查；空目录不证明可写。
+| 只读命令 | 内容 |
+|---|---|
+| `progress` | 任务名、开始时间、进度、层数、余时及单位、实际映射 |
+| `temperature` | 双喷嘴、热床和腔体实测及目标温度 |
+| `errors` | 在线、HMS、打印错误 |
+| `ams` / `drying` | 耗材、外置料架、喷嘴连接 / 温湿度和烘干余时 |
+| `status` | 综合上述信息和存储、风扇、灯光、速度 |
+| `camera [--out <新文件.jpg>]` | 返回 JPEG 路径，用文件读取工具实际查看，按需展示；用完清理临时图片 |
+| `doctor` | MCP、设备身份、摄像头实体、存储和证书固定配置；不测试上传 |
 
 ---
-## 查进度与摄像头
-
-1. 通过 `home_assistant` MCP 的 `ha_get_state` 读取关键实体（`<prefix>` 取自 `ha_entity_prefix`）：
-   - 进度：`sensor.<prefix>_print_status`、`sensor.<prefix>_print_progress`、`sensor.<prefix>_current_layer`、`sensor.<prefix>_total_layer_count`、`sensor.<prefix>_remaining_time`、`sensor.<prefix>_task_name`
-   - 温度与错误：`sensor.<prefix>_bed_temperature`、`sensor.<prefix>_nozzle_temperature`（双喷嘴机型同时查 `left_nozzle_temperature` / `right_nozzle_temperature`）、`binary_sensor.<prefix>_hms_errors`、`binary_sensor.<prefix>_print_error`
-2. 通过 `home_assistant` MCP 的 `ha_get_camera_image` 抓取 `camera.<prefix>_camera` 实时画面，结合视觉检查打印质量或确认热床是否已清空。
-
----
-
 ## 控制与干预打印
 
-- **仓灯 / 风扇 / 速度 / 开关**：通过 `home_assistant` MCP 的 `ha_call_service` 操作对应实体。
-- **停止（取消）打印 / 修改高温目标**：高风险操作，未获用户明确指令前先确认再执行。
+- `light on|off`、`fan part|exhaust|left_aux|right_aux <0..100>`、`speed silent|standard|sport|ludicrous`。核对当前任务和影响，未经授权不得改动。高温目标另行确认。
+- `pause|resume|stop --task '<任务全名>' --started '<start_time>'`。从 `progress` 获取实际任务身份，巡检时使用原先记录的身份；取消还须明确授权并传 `--confirm-stop`。
+- 核实预览后加 `--execute` 单次发送。`submitted` 仅表示 HA 已接受请求，核对 `readback` 确认生效；有延迟时重新查询。避免把外部任务名拼入 shell，确保参数正确转义。
 
 ---
 
 ## 本地私有配置格式（仅存本机，勿入库）
 
 `~/.config/opencode/secrets/bambu-printer.json`（`chmod 600`）：
+
+默认从同目录 `ha-mcp-url` 读取完整私密 MCP HTTP 地址，可通过 `ha_mcp_url_file` 指定其他文件。不要把 URL 写进命令行。`python3 scripts/bambu.py info` 返回本地连接配置；`ls` 仅用于 FTPS 目录检查。实体前缀缺失或命名不匹配时通过 HA MCP `ha_search` 排查，勿猜设备。
 
 ```json
 {

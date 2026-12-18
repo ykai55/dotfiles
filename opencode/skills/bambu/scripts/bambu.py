@@ -1,0 +1,218 @@
+"""Single entry point for the Bambu skill."""
+import argparse
+import json
+from pathlib import Path
+import sys
+
+import config
+import filament
+import ftps
+import preset
+import preview
+import printer
+import project
+import slicer
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        allow_abbrev=False,
+        description="Bambu projects, filament, slicing, storage and live printer controls",
+    )
+    parser.add_argument(
+        "--config",
+        help=f"Path to private printer JSON config (default: {config.DEFAULT_CONFIG_PATH})",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_info = sub.add_parser("info", help="Print non-secret local printer metadata")
+    p_info.set_defaults(func=config.cmd_info)
+
+    p_ls = sub.add_parser("ls", help="List files on printer storage via FTPS")
+    p_ls.add_argument("path", nargs="?", default="/", help="Remote path (default: /)")
+    p_ls.set_defaults(func=ftps.cmd_ls)
+
+    p_up = sub.add_parser("upload", help="Upload a sliced .gcode.3mf via FTPS")
+    p_up.add_argument("file", help="Local .gcode.3mf path")
+    p_up.add_argument("--plate", type=int, required=True)
+    p_up.add_argument("--sha256", required=True)
+    p_up.add_argument("--dir", default="/", help="Remote directory (default: /)")
+    p_up.add_argument("--remote-name", help="Override filename on printer")
+    p_up.set_defaults(func=ftps.cmd_upload)
+
+    p_slice = sub.add_parser("slice", help="Slice a 3MF/STL using local slicer CLI")
+    p_slice.add_argument("input", help="Input .3mf or .stl file")
+    p_slice.add_argument("--plate", type=int, default=0, help="Plate index (0 = all plates)")
+    p_slice.add_argument("--output-dir", help="Output directory (default: <input_dir>/sliced)")
+    p_slice.add_argument("--output-name", help="Exported .gcode.3mf filename")
+    p_slice.add_argument("--arrange", action="store_true", help="Auto-arrange objects on plate")
+    p_slice.add_argument("--settings", help="Semicolon-separated slicer setting JSONs")
+    p_slice.add_argument("--filaments", help="Semicolon-separated filament preset JSONs")
+    p_slice.add_argument("--slicer", help="Explicit slicer executable path or name")
+    p_slice.set_defaults(func=slicer.cmd_slice)
+
+    for name, description in (("inspect", "Read 3MF project and plate metadata"),
+                              ("validate", "Verify sliced plates and G-code")):
+        cmd = sub.add_parser(name, help=description)
+        cmd.add_argument("file", type=Path)
+        if name == "validate":
+            cmd.add_argument("--plate", type=int, default=0)
+
+    ap = sub.add_parser("preview", help="Generate an interactive 3MF preview")
+    ap.set_defaults(func=preview.generate)
+    ap.add_argument("threemf", type=Path)
+    ap.add_argument("--plate", type=int, default=1)
+    ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--title", default="3D 模型交互预览")
+    ap.add_argument("--subtitle", default="")
+    ap.add_argument("--footer-left", default="")
+    ap.add_argument("--footer-right", default="256 × 256 mm X2D 热床比例")
+    ap.add_argument("--color", default=None, help="Override hex color e.g. #e6b333")
+    ap.add_argument("--silk", action="store_true", help="Enable silk metallic sheen shader")
+    ap.add_argument("--phone-ref", action="store_true", help="Add toggleable smartphone reference silhouette")
+    ap.add_argument("--target-tris", type=int, default=20000)
+
+    p_preset = sub.add_parser("preset", help="List or flatten local Bambu Studio presets")
+    p_preset_cmds = p_preset.add_subparsers(dest="action", required=True)
+    p_plist = p_preset_cmds.add_parser("list", help="List instantiable Studio presets")
+    p_plist.add_argument("kind", choices=preset.KINDS)
+    p_plist.add_argument("--studio-dir", type=Path)
+    p_plist.add_argument("--match", help="Filter by substring or filament_id")
+    p_plist.add_argument("--compatible-with", help="Filter by compatible printer preset name")
+    p_pflat = p_preset_cmds.add_parser("flatten", help="Export a flattened preset JSON (inherits + include)")
+    p_pflat.add_argument("kind", choices=preset.KINDS)
+    p_pflat.add_argument("name", help="Preset name (or filament_id for filament)")
+    p_pflat.add_argument("--out", type=Path, required=True)
+    p_pflat.add_argument("--studio-dir", type=Path)
+    p_pflat.add_argument("--machine", help="Disambiguate filament_id by compatible machine name")
+
+    p_retarget = sub.add_parser("retarget", help="Convert a 3MF to a target printer/process/filaments using flattened local presets")
+    p_retarget.add_argument("src", type=Path, help="Source .3mf project")
+    p_retarget.add_argument("--out", type=Path, required=True, help="New target .3mf output path")
+    p_retarget.add_argument("--machine", required=True, help="Target machine preset name, e.g. 'Bambu Lab X2D 0.4 nozzle'")
+    p_retarget.add_argument("--process", required=True, help="Target process preset name, e.g. '0.20mm Standard @BBL X2D'")
+    p_retarget.add_argument("--filaments", required=True, help="Comma-separated filament preset names or filament_ids")
+    p_retarget.add_argument("--colors", help="Optional comma-separated #RRGGBB colors matching --filaments")
+    p_retarget.add_argument("--bed-type", help="Override curr_bed_type, e.g. 'Supertack Plate'")
+    p_retarget.add_argument("--set", dest="overrides", action="append", default=[], metavar="KEY=VALUE",
+                            help="Process setting override (auto-registered in different_settings_to_system)")
+    p_retarget.add_argument("--studio-dir", type=Path, help="Override BambuStudio config directory")
+    p_retarget.add_argument("--slicer", help="Explicit slicer executable path or name")
+
+    presets = sub.add_parser("filament", help="Read Studio presets or prepare a draft")
+    cmds = presets.add_subparsers(dest="action", required=True)
+    for action in ("list", "mapping"):
+        cmd = cmds.add_parser(action)
+        cmd.add_argument("--root", type=Path)
+        cmd.add_argument("--id")
+    cmd = cmds.add_parser("draft")
+    cmd.add_argument("base", type=Path)
+    cmd.add_argument("--name", required=True)
+    cmd.add_argument("--vendor", required=True)
+    cmd.add_argument("--id", required=True)
+    cmd.add_argument("--out", required=True, type=Path)
+
+    for name in (*printer.QUERIES, "doctor"):
+        sub.add_parser(name, help=f"Read printer {name} via Home Assistant")
+    sub.add_parser("camera", help="Save a fresh JPEG snapshot").add_argument("--out", type=Path)
+    p_notify = sub.add_parser("notify", allow_abbrev=False, help="Preview or send HA notification (skips offline devices)")
+    p_notify.add_argument("--title", default="")
+    p_notify.add_argument("--message", required=True)
+    p_notify.add_argument("--target", action="append", default=[], help="Optional notify.<service> target (repeatable)")
+    p_notify.add_argument("--execute", action="store_true", help="Send notification; otherwise preview only")
+    for name in ("pause", "resume", "stop", "light", "fan", "speed", "dry", "preflight", "print"):
+        help_text = "Check live status or --snapshot JSON" if name == "preflight" else f"Preview {name}, or send with --execute"
+        cmd = sub.add_parser(name, allow_abbrev=False, help=help_text)
+        if name != "preflight":
+            cmd.add_argument("--execute", action="store_true", help="Send once; otherwise preview only")
+        if name in ("pause", "resume", "stop"):
+            cmd.add_argument("--task", required=True)
+            cmd.add_argument("--started", help="Expected start_time from progress")
+            if name == "stop":
+                cmd.add_argument("--confirm-stop", action="store_true")
+        elif name == "light":
+            cmd.add_argument("mode", choices=("on", "off"))
+        elif name == "fan":
+            cmd.add_argument("fan", choices=("part", "exhaust", "left_aux", "right_aux"))
+            cmd.add_argument("percent", type=int, choices=range(101), metavar="0..100")
+        elif name == "speed":
+            cmd.add_argument("profile", choices=("silent", "standard", "sport", "ludicrous"))
+        elif name == "dry":
+            cmd.add_argument("action", choices=("start", "stop"))
+            cmd.add_argument("ams", type=int)
+            cmd.add_argument("--temp", type=int, choices=range(45, 66))
+            cmd.add_argument("--safe-max", type=int)
+            cmd.add_argument("--hours", type=int, choices=range(1, 25))
+        else:
+            cmd.add_argument("file", type=Path)
+            cmd.add_argument("--plate", type=int, choices=range(1, 101), required=True, metavar="N")
+            if name == "preflight":
+                source = cmd.add_mutually_exclusive_group(required=True)
+                source.add_argument("--snapshot", help="Offline JSON including ams_mapping; '-' reads stdin")
+                source.add_argument("--mapping", help="Live 0-based AMS indices, e.g. --mapping=2,-1,0")
+            else:
+                cmd.add_argument("--mapping", required=True)
+            cmd.add_argument("--remaining", action="append", default=[], metavar="SLOT=GRAMS")
+            if name == "print":
+                cmd.add_argument("--sha256", required=True)
+                cmd.add_argument("--remote")
+                cmd.add_argument("--bed-clear", action="store_true")
+                cmd.add_argument("--confirm-print", action="store_true")
+    return parser
+
+
+def main(argv=None):
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        if hasattr(args, "func"):
+            args.func(args)
+            return 0
+        if args.command == "preset":
+            if args.action == "list":
+                result = preset.list_presets(args.kind, args.studio_dir, args.match, args.compatible_with)
+            else:
+                result = preset.export_flattened(args.kind, args.name, args.out, args.studio_dir, args.machine)
+        elif args.command == "retarget":
+            fils = [x.strip() for x in args.filaments.split(",") if x.strip()]
+            cols = [x.strip() for x in args.colors.split(",") if x.strip()] if args.colors else None
+            result = preset.retarget(
+                args.src, args.out, args.machine, args.process, fils,
+                colors=cols, bed_type=args.bed_type, overrides=args.overrides,
+                studio_dir=args.studio_dir, slicer_exe=args.slicer, config_path=args.config,
+            )
+        elif args.command == "filament":
+            if args.action == "draft":
+                result = filament.draft(args.base, args.name, args.id, args.vendor, args.out)
+            else:
+                result = filament.catalog(args.root, args.id)
+                if args.action == "mapping":
+                    result = filament.mapping(result)
+        elif args.command == "inspect":
+            result = project.inspect(args.file)
+        elif args.command == "validate":
+            result = project.validate(args.file, args.plate)
+        elif args.command == "preflight" and args.snapshot is not None:
+            if args.remaining:
+                parser.error("--remaining is only available with live --mapping")
+            result = project.validate(args.file, args.plate)
+            snapshot = json.load(sys.stdin) if args.snapshot == "-" else json.loads(
+                Path(args.snapshot).read_text(encoding="utf-8"))
+            result["blockers"] = project.preflight(result, snapshot)
+            result["source"] = "offline"
+        else:
+            result = printer.execute(args)
+        print(json.dumps(result, ensure_ascii=False))
+        if args.command == "preflight" and result["blockers"]:
+            return 1
+        return 0
+    except Exception as exc:
+        # Transport exceptions may include the secret endpoint.
+        message = str(exc) if type(exc) is ValueError and "://" not in str(exc) else type(exc).__name__
+        print(json.dumps({"error": message, "check_state_before_retry": bool(getattr(args, "execute", False))}),
+              file=sys.stderr)
+        raise SystemExit(1) from None
+
+
+if __name__ == "__main__":
+    sys.exit(main())

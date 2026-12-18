@@ -27,9 +27,9 @@
 
 ## 交付前验收
 
-`python3 scripts/bambu_lan.py slice <project.3mf> --plate 0 --output-dir <dir> --output-name <new.gcode.3mf>`。0 表示全部盘，正数指定单盘；`--export-3mf` 的文件名相对于输出目录。已有排盘不加 `--arrange`。裸 STL 先补齐目标机型、耗材和工艺。指定 `--slicer` 可锁定切片器。脚本在独立临时目录执行，成功后才发布新文件，拒绝覆盖。
+`python3 scripts/bambu.py slice <project.3mf> --plate 0 --output-dir <dir> --output-name <new.gcode.3mf>`。0 表示全部盘，正数指定单盘；`--export-3mf` 的文件名相对于输出目录。已有排盘不加 `--arrange`。裸 STL 或跨机型原件先用 `retarget` 补齐目标机型、耗材和工艺。指定 `--slicer` 可锁定切片器。脚本在独立临时目录执行，成功后才发布新文件，拒绝覆盖。官方 X2D 开机/收尾宏中的 `T65279`/`T65535` 触发的 `GCodeProcessor::process_T Invalid T command` 会被归入 `ignored_diagnostics` 单独展示而不误判为失败；其他所有 `[warning]`/`[error]`/`[fatal]` 均计入 `log_issues` 并中止。
 
-`python3 scripts/bambu_lan.py validate <file.gcode.3mf> [--plate <N>]` 检查 ZIP、切片元数据、盘号、越界标记、跳过对象、警告、挤出指令和可用的 MD5。指定盘号要求包中仅有该盘。`slice` 的 `log_issues` 非零时会保留结构合格的产物供排查并返回失败，单独 `validate` 无法恢复日志，禁止借此绕过复核。仍须检查 stderr 日志、实际盘数、几何及走线。若 OSMesa / GLFW 初始化失败，勿发送残留 G-code，检查图形依赖或在 Studio 桌面端重新导出完整工程。
+`python3 scripts/bambu.py validate <file.gcode.3mf> [--plate <N>]` 检查 ZIP、切片元数据、盘号、越界标记、跳过对象、警告、挤出指令、可用的 MD5，以及 **G-code 完整性红线**（归零 `G28`、喷嘴加热 `M104/M109 >= 150°C`、热床指令 `M140/M190`、拓竹/AMS 进料 `M620` 与 `total_load_time > 0`、`project_settings.config` 中的 `machine_start_gcode` 非残缺占位码）。指定盘号要求包中仅有该盘。`slice` 的 `log_issues` 非零时会保留结构合格的产物供排查并返回失败，单独 `validate` 无法恢复日志，禁止借此绕过复核。仍须检查 stderr 日志、实际盘数、几何及走线。若 OSMesa / GLFW 初始化失败，勿发送残留 G-code，检查图形依赖或在 Studio 桌面端重新导出完整工程。
 
 绝不以“CAD 布尔没报错”代替可打印验收，交付 `.3mf` 前必须对**最终文件**完成三步检查：
 

@@ -15,6 +15,6 @@
    - 解包检查 `Metadata/project_settings.config`、`Metadata/model_settings.config`、网格 `3D/Objects/*.model` 中的 `paint_color`（多色涂装槽位编码：`4`=槽1、`8`=槽2、`0C`=槽3、`1C`=槽4、`2C`=槽5、`3C`=槽6）以及各盘预览图 `Metadata/plate_*.png`；
    - 对照本机实时 AMS 耗材余量与颜色，向用户汇报各盘零件、用色、是否带支撑及预估耗时，确认选盘与配色后再适配本机型并切片。
    - 下载事件未被捕获时先检查下载目录里是否已有本次完整文件，必要时用 `orca click --page <id> --element <ref>`。核对登录提示与文件内容，避免重复下载。
-   - `python3 scripts/bambu_lan.py inspect <原件.3mf>` 列出设置、实例和声明槽位；涂色、局部覆盖与实际耗材以网格、预览和重新切片为准。未验证时不要根据文件名断言缺陷已修复。改机型按 `project.md`。
+   - `python3 scripts/bambu.py inspect <原件.3mf>` 列出设置、实例和声明槽位；涂色、局部覆盖与实际耗材以网格、预览和重新切片为准。未验证时不要根据文件名断言缺陷已修复。改机型按 `project.md`。
 4. **回退路径**：
    - 若当前环境没有 `orca` CLI 或 Orca 浏览器未登录且无法现场操作，再请用户通过桌面浏览器 / Bambu Studio / Bambu Handy 手动下载 `.3mf` 并提供本地路径。

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Generate a self-contained, zero-CDN interactive WebGL 3D preview HTML from a Bambu Studio .3mf file.
 
 Designed for Orca inline visuals (orca-chat-visuals):
@@ -7,7 +6,6 @@ Designed for Orca inline visuals (orca-chat-visuals):
 - Zero external CDN dependencies; respects Orca theme CSS variables with fallbacks.
 """
 
-import argparse
 import base64
 from html import escape
 import re
@@ -828,21 +826,7 @@ canvas{display:block;width:100%;height:100%}
 """
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("threemf", type=pathlib.Path)
-    ap.add_argument("--plate", type=int, default=1)
-    ap.add_argument("--out", type=pathlib.Path, required=True)
-    ap.add_argument("--title", default="3D 模型交互预览")
-    ap.add_argument("--subtitle", default="")
-    ap.add_argument("--footer-left", default="")
-    ap.add_argument("--footer-right", default="256 × 256 mm X2D 热床比例")
-    ap.add_argument("--color", default=None, help="Override hex color e.g. #e6b333")
-    ap.add_argument("--silk", action="store_true", help="Enable silk metallic sheen shader")
-    ap.add_argument("--phone-ref", action="store_true", help="Add toggleable smartphone reference silhouette")
-    ap.add_argument("--target-tris", type=int, default=20000)
-    args = ap.parse_args()
-
+def generate(args):
     verts, tris, colours, plate_name = load_plate_mesh(args.threemf, args.plate, args.color)
     orig_t = len(tris)
     verts, tris = decimate_mesh(verts, tris, target_tris=args.target_tris)
@@ -871,14 +855,10 @@ def main():
         .replace("__SWATCH__", swatch)
     )
     if len(html.encode("utf-8")) >= 512 * 1024:
-        ap.error("Preview too large; reduce --target-tris")
+        raise ValueError("Preview too large; reduce --target-tris")
     if args.out.suffix != ".html":
-        ap.error("Expected a new .html file")
+        raise ValueError("Expected a new .html file")
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open("x", encoding="utf-8") as out:
         out.write(html)
     print(f"Generated {args.out} ({args.out.stat().st_size:,} bytes, {orig_t:,} -> {meta['nTris']:,} tris)")
-
-
-if __name__ == "__main__":
-    main()

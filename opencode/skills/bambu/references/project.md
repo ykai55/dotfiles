@@ -48,8 +48,11 @@
 
 ---
 
-## 四、跨机型转换（如 X1 → X2D）
+## 四、跨机型转换（如 A1 / X1 → X2D）
 
-以下数组布局来自特定版本的双喷嘴工程，先与当前机型和版本的完整样本核对。
-   - **切勿直接用 `bambu-studio --load-settings` 传入未展平的系统子 JSON**（CLI 不会递归继承父模板，易导致 `change_filament_gcode` 为空、换色指令丢失）；
-   - 应以本机已有完整展平的 X2D `Metadata/project_settings.config` 为底板重置工艺参数，重设耗材槽位时同步维护 `filament_colour`、`filament_multi_colour`、`filament_ids`、6 倍展开的 `filament_self_index`（`1..N` 各重复 6 次）及 `flush_volumes_matrix`（`2 × N × N`），并用真实切片与 G-code 回读确认 `M620` 冲刷和温度指令完整生效。
+- **优先使用内置 `preset` / `retarget` 命令**，禁止直接拿未展平的系统子 JSON 传给 `bambu-studio --load-settings`（CLI 不会递归解析 `inherits` 和 `include`，易导致开机/换料宏缺失），也**不要从工作区里随手借旧 `.3mf` 当底板**（避免引入残缺占位 `machine_start_gcode`）：
+  - 查本机可用系统与用户预设：`python3 scripts/bambu.py preset list <machine|process|filament> [--match <词>]`
+  - 导出单份展平 JSON：`python3 scripts/bambu.py preset flatten <machine|process|filament> '<预设名或filament_id>' --out <new.json>`
+  - 一键跨机型转换：`python3 scripts/bambu.py retarget <原件.3mf> --out <目标.3mf> --machine '<目标机型预设>' --process '<目标工艺预设>' --filaments '<耗材1,耗材2,...>' [--colors '#RRGGBB,...'] [--bed-type 'Supertack Plate'] [--set wall_loops=3 ...]`
+  - `retarget` 会自动递归展平本机系统+用户预设（`inherits` + `include` 并为用户耗材补齐 `type`），加载前清空源工程所有未经信任的 `*_gcode`，调用本地切片器生成完整目标机型配置，自动对齐双喷嘴 `extruder_nozzle_*` 数组、裁掉未使用的多余尾部槽位，并把 `--set` 修改过的工艺字段自动写入 `different_settings_to_system[0]`（双喷嘴 6 元素速度数组支持单值自动广播）。
+- 如需手动深度定制多盘/多喷嘴数组布局（如 `filament_self_index` 6 倍展开、`flush_volumes_matrix` `2 × N × N`），应在 `retarget` 产出的目标工程上增量修改，并用真实切片和 `bambu.py validate` 验收。

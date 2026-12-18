@@ -10,7 +10,7 @@
 2. **使用内置脚本一键生成零依赖 WebGL 3D 预览页**：
    - 调用本 Skill 自带脚本：
      ```bash
-     python3 scripts/gen_3d_preview.py \
+     python3 scripts/bambu.py preview \
        <model>.3mf --plate <N> \
        --out "$ORCA_CHAT_SCRATCH_DIR/<slug>-3d.html" \
        --title "<中文标题>" --subtitle "<尺寸与耗时信息>" \
