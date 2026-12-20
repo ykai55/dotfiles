@@ -1,14 +1,25 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-window=$(niri msg -j focused-window | jq -r 'select(. != null) | [.id, .is_floating] | @tsv')
+window=$(niri msg -j focused-window | jq -r '
+    select(. != null) | [.id, .is_floating, .layout.window_size[0]] | @tsv')
 [[ -n "$window" ]] || exit 0
-read -r id floating <<< "$window"
+read -r id floating width <<< "$window"
+width_file="${XDG_RUNTIME_DIR:?}/niri-toggle-popup-${NIRI_SOCKET##*/}-$id"
 
 if [[ "$floating" == true ]]; then
-    exec niri msg action move-window-to-tiling --id "$id"
+    niri msg action move-window-to-tiling --id "$id"
+    if [[ -f "$width_file" ]]; then
+        read -r saved_width < "$width_file"
+        niri msg action set-window-width --id "$id" "$saved_width"
+        rm -f -- "$width_file"
+    fi
+    exit 0
 fi
 
+if [[ "$width" =~ ^[1-9][0-9]*$ ]]; then
+    printf '%s\n' "$width" > "$width_file"
+fi
 niri msg action move-window-to-floating --id "$id"
 niri msg action set-window-width --id "$id" 70%
 niri msg action set-window-height --id "$id" 70%
