@@ -39,3 +39,16 @@
    - 核对所有零件、裙边、擦料塔的实际坐标均在可用热床范围内（含副喷嘴 `X >= 20.5 mm` 且 `<= 256 mm`）且无重叠；
    - 核对首层耗材打印顺序、冲刷量（`M620.10 ... L...`）与关键层实际速度（`G1 F...`）；
    - 核对导出 `.3mf` 里的 `different_settings_to_system` 已覆盖所有修改字段，确保桌面端打开后完整生效。
+
+---
+
+## 贴热床多色精细 Logo 通用工艺参数
+
+在卡套、铭牌、外壳等需要把精细多色 Logo 朝下贴热床（face-down）打印的场景中，以下参数组合已实测验证、可直接复用于任意 Logo（0.4 mm 喷嘴下建议最细笔画 `>= 0.35 mm`）：
+
+- **首层打印顺序（先浅后深）**：在 `model_settings.config` 的 `<plate>` 与 `Metadata/filament_sequence.json` 中显式设置 `first_layer_print_sequence` 先打浅色（如白）再打深色（如黑），防止深色残料拖丝污染浅色底面。
+- **薄壁与细尖角填充**：`wall_generator = arachne`、`min_bead_width = 50%`、`min_feature_size = 15%`、`detect_thin_wall = 1`、`elefant_foot_compensation = 0`（关闭大象脚补偿避免首层 Logo 边缘留缝）、`infill_wall_overlap = 25%`、`top_surface_pattern = monotonic`。
+- **黑白双向嵌色深度策略**：
+  - **深底浅标（如黑底白标）**：Logo 厚度做 **3 层（`0.60 mm`）实心浅色**，防止深底透过浅标显灰。
+  - **浅底深标（如白底黑标）**：Logo 做 **2 层阶梯内缩**（第 1 层满轮廓 `0.20 mm` + 第 2 层向内缩 `0.25 mm`），减少深色边缘透过半透浅色底显现黑影，同时换料次数减半。
+- **深→浅高冲刷量**：深色切回浅色时加大冲刷量（如黑→白 `>= 800~1080 mm³`），避免换回浅色后大面发灰。
