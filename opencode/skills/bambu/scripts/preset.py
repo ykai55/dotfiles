@@ -50,6 +50,10 @@ def _iter_preset_dirs(kind: str, studio_dir: Path, vendor: str = "BBL") -> list[
     sys_dir = studio_dir / "system" / vendor / kind
     if sys_dir.is_dir():
         dirs.append(sys_dir)
+    elif sys.platform == "darwin":
+        app_sys = Path("/Applications/BambuStudio.app/Contents/Resources/profiles") / vendor / kind
+        if app_sys.is_dir():
+            dirs.append(app_sys)
     user_root = studio_dir / "user"
     if user_root.is_dir():
         for user_dir in sorted(user_root.glob(f"*/{kind}")):

@@ -2,7 +2,7 @@
 
 ## 识别
 
-`python3 scripts/bambu.py filament list [--root <当前账户的filament目录>] [--id <filament_id>]`。默认扫描 Linux 本机用户预设，其他系统显式传目录。只读索引，不复制预设到 Git。优先匹配当前账户、ID、兼容打印机和喷嘴；相同 ID 可有多个机型变体。继承字段缺失时查父预设。多义、查无记录、无标签或余量未知时如实标注。
+`python3 scripts/bambu.py filament list [--root <当前账户的filament目录>] [--id <filament_id>]`。默认自动按平台扫描 Linux（`~/.config/BambuStudio/user/*/filament`）和 macOS（`~/Library/Application Support/BambuStudio/user/*/filament`）本机用户预设，也支持 `BAMBU_STUDIO_DIR` 环境变量或 `--root` 显式覆盖。只读索引，不复制预设到 Git。优先匹配当前账户、ID、兼容打印机和喷嘴；相同 ID 可有多个机型变体。继承字段缺失时查父预设。多义、查无记录、无标签或余量未知时如实标注。
 
 ## 添加与修改
 

@@ -236,6 +236,20 @@ class BambuTests(unittest.TestCase):
         self.assertEqual(cli.main(["filament", "mapping", "--root", str(self.folder)]), 0)
         self.assertEqual(json.loads(self.output.getvalue()), {"demo": "Test"})
 
+    def test_macos_studio_dir_discovery(self):
+        fake_home = self.folder / "mac_home"
+        fil_dir = fake_home / "Library/Application Support/BambuStudio/user/12345/filament/base"
+        fil_dir.mkdir(parents=True)
+        (fil_dir / "demo.json").write_text('{"filament_id":"P0000099","name":"Mac Silk @X2D"}')
+        with patch.dict("os.environ", {"HOME": str(fake_home)}, clear=True), \
+             patch.object(filament.sys, "platform", "darwin"), \
+             patch.object(preset.sys, "platform", "darwin"):
+            self.assertEqual(
+                preset.default_studio_dir(),
+                fake_home / "Library/Application Support/BambuStudio",
+            )
+            self.assertEqual(filament.mapping(filament.catalog(None)), {"P0000099": "Mac Silk"})
+
     def _make_studio_tree(self):
         studio = self.folder / "studio"
         (studio / "system/BBL/machine").mkdir(parents=True)

@@ -1,12 +1,23 @@
 """Read Studio user presets or prepare a separate, non-overwriting import draft."""
 import json
+import os
 from pathlib import Path
 import re
+import sys
+
+
+def default_studio_dir() -> Path:
+    raw = os.environ.get("BAMBU_STUDIO_DIR")
+    if raw:
+        return Path(raw).expanduser()
+    if sys.platform == "darwin":
+        return Path("~/Library/Application Support/BambuStudio").expanduser()
+    return Path("~/.config/BambuStudio").expanduser()
 
 
 def catalog(root, filament_id=None):
     if root is None:
-        roots = list(Path("~/.config/BambuStudio/user").expanduser().glob("*/filament"))
+        roots = list((default_studio_dir() / "user").glob("*/filament"))
     else:
         roots = [root.expanduser()]
     if not roots or any(not p.is_dir() for p in roots):
