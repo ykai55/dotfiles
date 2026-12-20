@@ -32,13 +32,25 @@ def inspect(path):
         plates = []
         for plate in model.findall("plate"):
             attrs = metadata(plate)
-            plates.append({"plate": attrs.get("plater_id"), "name": attrs.get("plater_name"),
+            pid = attrs.get("plater_id")
+            plates.append({"plate": pid, "name": attrs.get("plater_name"),
+                           "has_thumbnail": f"Metadata/plate_{pid}.png" in z.namelist(),
                            "instances": [objects[metadata(i)["object_id"]] for i in plate.findall("model_instance")]})
+        project_meta = {}
+        stale_origin = []
+        if "3D/3dmodel.model" in z.namelist():
+            mroot = read_xml(z, "3D/3dmodel.model")
+            for m in mroot.findall("{*}metadata"):
+                k = m.attrib.get("name")
+                if k in ("Title", "Description", "ProfileTitle", "ProfileDescription", "Designer", "ModificationDate"):
+                    project_meta[k] = m.text or ""
+                if k in ("DesignModelId", "DesignProfileId", "Designer", "DesignerUserId", "ProfileUserId", "ProfileUserName"):
+                    stale_origin.append(k)
         return {"settings": {k: cfg.get(k) for k in (
             "printer_model", "nozzle_diameter", "curr_bed_type", "layer_height", "wall_loops",
             "sparse_infill_density", "enable_support", "support_type", "support_interface_filament",
             "filament_colour", "filament_settings_id", "filament_ids", "different_settings_to_system"
-        )}, "plates": plates}
+        )}, "metadata": project_meta, "stale_origin_keys": sorted(set(stale_origin)), "plates": plates}
 
 
 def validate(path, plate=0):
@@ -147,6 +159,7 @@ def validate(path, plate=0):
                     "max_bed_temp": max_bed_temp,
                     "has_ams_load": has_ams_load,
                     "has_layer_progress": has_layer_progress,
+                    "has_thumbnail": f"Metadata/plate_{idx}.png" in names,
                 },
             })
         if not files or files != {p for p in names if p.lower().endswith(".gcode")}:

@@ -396,3 +396,95 @@ class ConnectionTests(unittest.TestCase):
                 ftps.connect_ftps({"ip": "printer.invalid", "ftps_cert_sha256": "0" * 64})
             ftp.login.assert_not_called()
             ftp.close.assert_called_once()
+
+
+class ThumbnailAndMetadataTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.folder = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_package_embeds_pngs_and_scrubs_stale_origin_metadata(self):
+        import thumbnail
+
+        path = self.folder / "demo.3mf"
+        model_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
+            '<metadata name="Title">旧模板标题</metadata>'
+            '<metadata name="Designer">原作者A</metadata>'
+            '<metadata name="DesignModelId">CN123456</metadata>'
+            '<resources><object id="1" type="model"><mesh>'
+            '<vertices>'
+            '<vertex x="0" y="0" z="0"/><vertex x="40" y="0" z="0"/>'
+            '<vertex x="40" y="60" z="0"/><vertex x="0" y="60" z="0"/>'
+            '<vertex x="0" y="0" z="4"/><vertex x="40" y="0" z="4"/>'
+            '<vertex x="40" y="60" z="4"/><vertex x="0" y="60" z="4"/>'
+            '</vertices>'
+            '<triangles>'
+            '<triangle v1="0" v2="1" v3="2"/><triangle v1="0" v2="2" v3="3"/>'
+            '<triangle v1="4" v2="5" v3="6"/><triangle v1="4" v2="6" v3="7"/>'
+            '</triangles>'
+            '</mesh></object></resources>'
+            '<build><item objectid="1" transform="1 0 0 0 1 0 0 0 1 108 98 0"/></build>'
+            '</model>'
+        )
+        ms_xml = (
+            '<config>'
+            '<object id="1"><metadata key="name" value="box"/><metadata key="extruder" value="1"/></object>'
+            '<plate><metadata key="plater_id" value="1"/><metadata key="plater_name" value="测试盘"/>'
+            '<model_instance><metadata key="object_id" value="1"/><metadata key="instance_id" value="0"/></model_instance>'
+            '</plate></config>'
+        )
+        rels_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Target="/3D/3dmodel.model" Id="rel-1" '
+            'Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>'
+            '</Relationships>'
+        )
+        ct_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            '</Types>'
+        )
+        with ZipFile(path, "w") as z:
+            z.writestr("3D/3dmodel.model", model_xml)
+            z.writestr("Metadata/model_settings.config", ms_xml)
+            z.writestr("Metadata/project_settings.config", json.dumps({"filament_colour": ["#FFFFFF"]}))
+            z.writestr("_rels/.rels", rels_xml)
+            z.writestr("[Content_Types].xml", ct_xml)
+
+        before = project.inspect(path)
+        self.assertIn("Designer", before["stale_origin_keys"])
+        self.assertFalse(before["plates"][0]["has_thumbnail"])
+
+        res = thumbnail.package_3mf(
+            path,
+            plates=[1],
+            embed_thumbnails=True,
+            title="工牌卡套定版",
+            description="45度倒角免支撑版",
+            scrub_origin=True,
+            size=64,
+        )
+        self.assertEqual(res["rendered_plates"], [1])
+
+        after = project.inspect(path)
+        self.assertEqual(after["stale_origin_keys"], [])
+        self.assertEqual(after["metadata"]["Title"], "工牌卡套定版")
+        self.assertEqual(after["metadata"]["Description"], "45度倒角免支撑版")
+        self.assertTrue(after["plates"][0]["has_thumbnail"])
+        with ZipFile(path) as z:
+            png = z.read("Metadata/plate_1.png")
+            small = z.read("Metadata/plate_1_small.png")
+            self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
+            self.assertTrue(small.startswith(b"\x89PNG\r\n\x1a\n"))
+            self.assertIn("/Metadata/plate_1.png", z.read("_rels/.rels").decode())
+            self.assertIn('Extension="png"', z.read("[Content_Types].xml").decode())
+            model_text = z.read("3D/3dmodel.model").decode()
+            self.assertIn("<model ", model_text)
+            self.assertNotIn("<ns0:model", model_text)

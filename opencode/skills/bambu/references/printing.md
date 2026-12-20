@@ -2,7 +2,7 @@
 
 日常使用 `bambu.py preflight --mapping=...` 获取实时状态。仅排障时可用 `python3 scripts/bambu.py preflight <file.gcode.3mf> --plate <N> --snapshot <snapshot.json>` 离线复查（`--snapshot -` 从标准输入读取）。快照须含 `print_status`、`print_error`、`hms_errors`、`sd_card_status`、整数列表 `ams_mapping` 和按物理槽编号索引的 `trays`。离线结果不核实设备身份和实时状态，不能用于授权开打；`print` 仅接受实时模式。
 
-1. 用 `slicing.md` 验收最终工程。使用 `python3 scripts/bambu.py slice <project.3mf> --plate <N> --output-dir <新目录> --output-name <name.gcode.3mf>`，只发送本地重新切片且复核过的单盘包。核对包内 `Metadata/plate_N.gcode` 的实际编号，记录 SHA-256。
+1. 用 `slicing.md` 验收最终工程。使用 `python3 scripts/bambu.py slice <project.3mf> --plate <N> --output-dir <新目录> --output-name <中文描述名.gcode.3mf> [--scrub-origin --title '<标题>' --description '<实际改动与本盘说明>']`，只发送本地重新切片且复核过的单盘包。核对包内 `Metadata/plate_N.gcode` 的实际编号、确认 `checks.has_thumbnail` 为 `true`（确保打印机屏幕显示 3D 预览图而非 G-code 占位符）、无旧模板残留描述，并记录 SHA-256。
 2. 通过 HA 读取同一台机器的实时状态，确认空闲、无 HMS 和打印错误、外置存储 `normal`。部分机型 FTPS 只暴露外置存储，`missing` 或 553 时先查 U 盘/存储卡、权限和空间。不要假设内置存储可写。
 3. 按 `ams.md` 逐一核对实际用料和左右喷嘴。常见四槽 AMS 的 `ams_mapping` 按工程耗材顺序排列，耗材 ID 从 1 起，物理槽为 `ams_index * 4 + tray_index`（两者从 0 起），未用填 `-1`。校验设备实际索引；外挂、特殊 AMS 和双喷嘴映射按集成当前接口处理，不套用不适用的公式。
 4. `python3 scripts/bambu.py preflight <file.gcode.3mf> --plate <N> --mapping=2,-1,0` 自动读取实时状态。映射仅为示例，必须按实际替换。当 HA 未返回 `remaining_weight_g` 但原厂 RFID 料盘有有效百分比（`remain_enabled: true` 且 `remain >= 5`）时，脚本按标准 1 kg 卷乘 0.8 保守安全系数（每 1% 折算 8 g）校核余量；无 RFID 读数或非标准小卷时必须传用户核实的净重 `--remaining 2=150`（可重复），禁止估填。另查喷嘴、打印板、余量余裕、预设兼容性和料路。只支持四槽 AMS 标准映射，非标准设备和未知状态不得放行。

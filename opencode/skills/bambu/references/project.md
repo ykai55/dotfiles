@@ -56,3 +56,18 @@
   - 一键跨机型转换：`python3 scripts/bambu.py retarget <原件.3mf> --out <目标.3mf> --machine '<目标机型预设>' --process '<目标工艺预设>' --filaments '<耗材1,耗材2,...>' [--colors '#RRGGBB,...'] [--bed-type 'Supertack Plate'] [--set wall_loops=3 ...]`
   - `retarget` 会自动递归展平本机系统+用户预设（`inherits` + `include` 并为用户耗材补齐 `type`），加载前清空源工程所有未经信任的 `*_gcode`，调用本地切片器生成完整目标机型配置，自动对齐双喷嘴 `extruder_nozzle_*` 数组、裁掉未使用的多余尾部槽位，并把 `--set` 修改过的工艺字段自动写入 `different_settings_to_system[0]`（双喷嘴 6 元素速度数组支持单值自动广播）。
 - 如需手动深度定制多盘/多喷嘴数组布局（如 `filament_self_index` 6 倍展开、`flush_volumes_matrix` `2 × N × N`），应在 `retarget` 产出的目标工程上增量修改，并用真实切片和 `bambu.py validate` 验收。
+
+---
+
+## 五、工程提交与元信息规范（预览图、中文命名、真实描述）
+
+自建或大幅修改后的工程与切片包，在交付或上传打印机前必须完成以下三项整理，避免打印机屏幕上出现「G-code」白板图标、英文内部代号或残留原作者信息：
+
+1. **必带 3D 预览缩略图**：
+   - 无头调用 `bambu-studio --slice` 时因缺少 OpenGL/OSMesa 不会自动生成缩略图，导致打印机屏幕与 Bambu Handy 只显示「G-code」默认图标。
+   - 使用 `python3 scripts/bambu.py slice` 会自动离线渲染并注入 `Metadata/plate_{N}.png`（`512×512`）、`Metadata/plate_{N}_small.png`（`128×128`）、`Metadata/plate_no_light_{N}.png` 与 `Metadata/top_{N}.png`，并同步校正 `_rels/.rels`、`model_settings.config` 和 `3D/3dmodel.model` 指针；对已有 `.3mf` 或 `.gcode.3mf` 可直接运行 `python3 scripts/bambu.py package <file> [--plate N]` 补齐。
+2. **清理并重写实际中文元信息（禁止复用旧模板描述）**：
+   - 继承旧模板或二创工程时，必须用 `--scrub-origin` 清除原模板/原 MakerWorld 残留的 `DesignModelId`、`DesignProfileId`、`Designer`、`DesignerUserId`、`ProfileUserName` 等字段（除非用户明确要求保留原作者署名）。
+   - 用 `--title`、`--description`、`--profile-title`、`--profile-description` 按**当前真实项目名、本次实际改动与各盘真实状态**填写中文描述；运行 `bambu.py inspect` 核对 `stale_origin_keys` 为空且 `metadata` 与现状一致。
+3. **直观中文描述性文件名**：
+   - 导出给用户或上传到打印机的 `.gcode.3mf` 统一使用清晰的中文描述文件名（如 `工牌卡套_纯黑外壳6件_免支撑.gcode.3mf`、`工牌卡套_补齐内托2件_1黑1白.gcode.3mf`），避免纯英文内部代号，同时避开非法路径字符并保证远端文件名唯一。

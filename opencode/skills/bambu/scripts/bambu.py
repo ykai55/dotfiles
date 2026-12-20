@@ -12,6 +12,7 @@ import preview
 import printer
 import project
 import slicer
+import thumbnail
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -49,7 +50,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_slice.add_argument("--settings", help="Semicolon-separated slicer setting JSONs")
     p_slice.add_argument("--filaments", help="Semicolon-separated filament preset JSONs")
     p_slice.add_argument("--slicer", help="Explicit slicer executable path or name")
+    p_slice.add_argument("--title", help="Rewrite 3D/3dmodel.model Title metadata")
+    p_slice.add_argument("--description", help="Rewrite 3D/3dmodel.model Description metadata")
+    p_slice.add_argument("--scrub-origin", action="store_true", help="Remove stale template/MakerWorld origin metadata")
+    p_slice.add_argument("--no-thumbnails", action="store_true", help="Skip automatic 3D plate thumbnail rendering")
     p_slice.set_defaults(func=slicer.cmd_slice)
+
+    p_pkg = sub.add_parser("package", help="Embed 3D plate thumbnails and rewrite clean project metadata")
+    p_pkg.add_argument("file", type=Path, help="Target .3mf or .gcode.3mf file (updated in place)")
+    p_pkg.add_argument("--plate", type=int, action="append", dest="plates", help="Plate index to render (repeatable; default all)")
+    p_pkg.add_argument("--title", help="Project title (Chinese recommended)")
+    p_pkg.add_argument("--description", help="Actual project / change description")
+    p_pkg.add_argument("--profile-title", help="Print profile title")
+    p_pkg.add_argument("--profile-description", help="Print profile / plate layout description")
+    p_pkg.add_argument("--designer", help="Optional designer name")
+    p_pkg.add_argument("--scrub-origin", action="store_true", help="Remove stale template/MakerWorld origin metadata")
+    p_pkg.add_argument("--no-thumbnails", action="store_true", help="Update metadata only without re-rendering thumbnails")
 
     for name, description in (("inspect", "Read 3MF project and plate metadata"),
                               ("validate", "Verify sliced plates and G-code")):
@@ -190,6 +206,18 @@ def main(argv=None):
                     result = filament.mapping(result)
         elif args.command == "inspect":
             result = project.inspect(args.file)
+        elif args.command == "package":
+            result = thumbnail.package_3mf(
+                args.file,
+                plates=args.plates,
+                embed_thumbnails=not args.no_thumbnails,
+                title=args.title,
+                description=args.description,
+                profile_title=args.profile_title,
+                profile_description=args.profile_description,
+                designer=args.designer,
+                scrub_origin=args.scrub_origin,
+            )
         elif args.command == "validate":
             result = project.validate(args.file, args.plate)
         elif args.command == "preflight" and args.snapshot is not None:

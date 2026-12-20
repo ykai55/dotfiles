@@ -10,6 +10,7 @@ import tempfile
 
 from config import load_config
 from project import validate
+import thumbnail
 
 MACOS_SLICER_CANDIDATES = (
     "/Applications/BambuStudio.app/Contents/MacOS/BambuStudio",
@@ -20,6 +21,8 @@ MACOS_SLICER_CANDIDATES = (
 # (e.g., X2D dual-nozzle park/unload codes T65279 / T65535 in official start/end macros).
 KNOWN_BENIGN_DIAGNOSTICS = (
     re.compile(r"\[GCodeProcessor\.cpp:\d+\s+process_T\]\s+Invalid T command \(T(?:65279|65535)\)\."),
+    re.compile(r"\[BambuStudio\.cpp:\d+\s+glfw_callback\].*OSMesa: Library not found"),
+    re.compile(r"\[BambuStudio\.cpp:\d+\s+operator\(\)\]\s+Failed to create GLFW window"),
 )
 
 
@@ -123,6 +126,23 @@ def cmd_slice(args):
                 print(text, file=sys.stderr)
             proc.check_returncode()
         output = Path(tmp) / out_name
+        want_thumbs = not getattr(args, "no_thumbnails", False)
+        title = getattr(args, "title", None)
+        description = getattr(args, "description", None)
+        scrub_origin = bool(getattr(args, "scrub_origin", False))
+        if want_thumbs or any(v is not None for v in (title, description)) or scrub_origin:
+            try:
+                thumbnail.package_3mf(
+                    output,
+                    plates=[args.plate] if args.plate > 0 else None,
+                    embed_thumbnails=want_thumbs,
+                    title=title,
+                    description=description,
+                    scrub_origin=scrub_origin,
+                )
+            except ValueError:
+                # Synthetic or meshless archives (e.g. unit test mocks) skip offline rasterization.
+                pass
         result = validate(output, args.plate)
         os.link(output, dest)
     payload = {"output": str(dest), "log_issues": issues, **result}

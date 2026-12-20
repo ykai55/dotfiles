@@ -12,7 +12,7 @@ description: "拓竹 Bambu Lab / Bambu Studio：MakerWorld 链接分析与下载
 | 用户目标 | 必读文件 | 入口 |
 |---|---|---|
 | 看 MakerWorld 链接、下载原件、分析怎么打 | [模型获取](references/makerworld.md) | Orca 浏览器、`scripts/bambu.py inspect` |
-| 创建、改型、排盘、换机型 | [工程维护](references/project.md) | `scripts/bambu.py preset` / `retarget`、先读磁盘最新工程 |
+| 创建、改型、排盘、换机型、补缩略图与元信息 | [工程维护](references/project.md) | `scripts/bambu.py preset` / `retarget` / `package`、先读磁盘最新工程 |
 | 展示、比较模型 | [交互预览](references/preview.md) | `scripts/bambu.py preview` |
 | 新增或修改耗材、识别 ID、同步名称 | [耗材库](references/filament.md) | `scripts/bambu.py filament` |
 | 查询或设置料盘、匹配耗材、烘干 | [AMS](references/ams.md) | `scripts/bambu.py ams` / `drying` / `dry` |
