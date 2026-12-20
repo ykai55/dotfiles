@@ -126,12 +126,16 @@ class BambuTests(unittest.TestCase):
         state = dict(print_status="idle", print_error="off", hms_errors="off", sd_card_status="normal",
                      ams_mapping=[-1, 2], trays={"2": tray})
         self.assertEqual(project.preflight(report, state), [])
-        for bad in ({"print_status": "running"}, {"hms_errors": "unknown"}, {"print_error": "on"},
+        for bad in ({"print_status": "running"}, {"print_status": "failed"},
+                    {"print_status": "failed", "current_stage": "printing"},
+                    {"hms_errors": "unknown"}, {"print_error": "on"},
                     {"sd_card_status": "missing"}, {"ams_mapping": [2]}, {"ams_mapping": [0, 2]},
                     {"trays": {}}, {"trays": {"2": dict(tray, remaining_weight_g=None)}},
                     {"trays": {"2": dict(tray, type="PETG")}}):
             with self.subTest(**bad):
                 self.assertTrue(project.preflight(report, state | bad))
+        # After a cleared previous failed/cancelled job (current_stage == idle, no errors), new print is allowed
+        self.assertEqual(project.preflight(report, state | {"print_status": "failed", "current_stage": "idle"}), [])
 
     def test_upload(self):
         sha = project.validate(self.src)["sha256"]

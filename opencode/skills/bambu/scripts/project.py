@@ -165,8 +165,13 @@ def validate(path, plate=0):
 
 def preflight(report, snapshot):
     blockers = []
-    expected = {"print_status": ("idle", "finish"), "hms_errors": ("off",),
-                "print_error": ("off",), "sd_card_status": ("normal",)}
+    status = snapshot.get("print_status")
+    status_ok = status in ("idle", "finish") or (
+        status == "failed" and snapshot.get("current_stage") == "idle"
+    )
+    if not status_ok:
+        blockers.append("print_status")
+    expected = {"hms_errors": ("off",), "print_error": ("off",), "sd_card_status": ("normal",)}
     for key, allowed in expected.items():
         if snapshot.get(key) not in allowed:
             blockers.append(key)
