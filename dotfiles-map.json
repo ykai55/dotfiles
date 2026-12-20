@@ -107,6 +107,15 @@
       ]
     },
     {
+      "name": "niri-toggle-popup",
+      "source": "bin/niri-toggle-popup",
+      "target": "~/.local/bin/niri-toggle-popup",
+      "mode": "symlink",
+      "platforms": [
+        "linux"
+      ]
+    },
+    {
       "name": "screenshot-region",
       "source": "bin/screenshot-region",
       "target": "~/.local/bin/screenshot-region",

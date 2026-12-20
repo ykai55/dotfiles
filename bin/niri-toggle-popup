@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+window=$(niri msg -j focused-window | jq -r 'select(. != null) | [.id, .is_floating] | @tsv')
+[[ -n "$window" ]] || exit 0
+read -r id floating <<< "$window"
+
+if [[ "$floating" == true ]]; then
+    exec niri msg action move-window-to-tiling --id "$id"
+fi
+
+niri msg action move-window-to-floating --id "$id"
+niri msg action set-window-width --id "$id" 70%
+niri msg action set-window-height --id "$id" 70%
+
+# Niri centers using the last size committed by the Wayland client.
+sleep 0.15
+if niri msg -j windows | jq -e --argjson id "$id" 'any(.[]; .id == $id and .is_floating)' >/dev/null; then
+    exec niri msg action center-window --id "$id"
+fi
