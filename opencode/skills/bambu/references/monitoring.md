@@ -6,4 +6,4 @@
 - 绑定设备、任务 ID（若有）、文件、开始时间，保留调度标识。每次先查身份、状态、剩余时间和错误。任务已换、取消、失败或结束立即清理本次调度；身份不确定先告警，不干预其他打印。
 - 约每 15 分钟读取进度、层数、HMS 和打印错误，按剩余时间缩短末次间隔。抓取新图实际检查炒面、脱板、翘边、喷嘴挂坨和严重拉丝。相机或 HA 中断时提示监控失效，不以旧图判定正常。间隔巡检无法保证实时防护。
 - 确认炒面、脱板、严重故障或明确要求暂停的 HMS 错误时，立即复核任务身份，使用 HA MCP `button.press` 触发对应 `button.<prefix>_pause`，回读是否暂停。告知处置结果并附图，取消本次定时巡检，等待用户处理。普通提示或图像不确定时先复查和通知。不得自动取消打印或恢复。
-- 确认本次任务 `finish` 后检查降床、拍成品照，通知并取消调度。100% 可能仍在收尾。通知优先用 `python3 scripts/bambu.py notify --title '<标题>' --message '<内容>' --execute`（自动定向活跃的 `notify.mobile_app_*` 并同步写入 HA 持久通知，单台离线设备失败不会阻断其余渠道，避免 `notify.notify` 广播报错）。核实取消结果。
+- 确认本次任务 `finish` 后检查降床、拍成品照，通知并取消调度。100% 可能仍在收尾。通知优先用 `python3 scripts/bambu.py notify --title '<标题>' --message '<内容>' --execute`（自动定向活跃的 `notify.mobile_app_*` 并同步写入 HA 持久通知，单台离线设备失败不会阻断其余渠道，避免 `notify.notify` 广播报错）。核实取消结果。若已配置 Nextcloud 同步，顺手将成品照和成败结论记入 `PRINT_LOG.md`（`bambu.py sync log --status finished --photo <成品照>`）并执行 `bambu.py sync push` 完成本次打印闭环。

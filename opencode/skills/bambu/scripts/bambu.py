@@ -12,6 +12,7 @@ import preview
 import printer
 import project
 import slicer
+import sync
 import thumbnail
 
 
@@ -128,6 +129,54 @@ def build_parser() -> argparse.ArgumentParser:
     cmd.add_argument("--id", required=True)
     cmd.add_argument("--out", required=True, type=Path)
 
+    p_sync = sub.add_parser("sync", help="Configure and sync projects/docs with Nextcloud WebDAV")
+    sync_cmds = p_sync.add_subparsers(dest="sync_action", required=True)
+
+    p_ssetup = sync_cmds.add_parser("setup", help="Save and verify Nextcloud WebDAV credentials locally (0600)")
+    p_ssetup.add_argument("--sync-config", type=Path, help=f"Override sync config path (default: {sync.DEFAULT_SYNC_CONFIG_PATH})")
+    p_ssetup.add_argument("--root-dir", default=sync.DEFAULT_ROOT_DIR, help=f"Remote Nextcloud root directory (default: {sync.DEFAULT_ROOT_DIR})")
+    p_ssetup.add_argument("--stdin-json", action="store_true", help="Read {url, username, password, root_dir?} JSON from stdin (keeps secrets out of argv)")
+    p_ssetup.add_argument("--skip-verify", action="store_true", help="Save config without testing WebDAV connection")
+    p_ssetup.add_argument("--no-create-root", action="store_true", help="Do not create remote root directory during setup")
+    p_ssetup.add_argument("--insecure", action="store_true", help="Disable TLS certificate verification (trusted LAN only)")
+
+    p_sstatus = sync_cmds.add_parser("status", help="Show non-secret Nextcloud sync status and connectivity")
+    p_sstatus.add_argument("--sync-config", type=Path)
+    p_sstatus.add_argument("--offline", action="store_true", help="Check local configuration only without connecting")
+
+    p_slist = sync_cmds.add_parser("list", help="List projects stored in Nextcloud")
+    p_slist.add_argument("--sync-config", type=Path)
+
+    p_spush = sync_cmds.add_parser("push", help="Incrementally upload project files and docs to Nextcloud")
+    p_spush.add_argument("dir", type=Path, help="Local project directory")
+    p_spush.add_argument("--project", help="Remote project folder name (default: local directory name)")
+    p_spush.add_argument("--gcode", type=Path, help="Attach a validated .gcode.3mf package under sliced/")
+    p_spush.add_argument("--include-gcode", action="store_true", help="Include discovered *.gcode.3mf files")
+    p_spush.add_argument("--title", help="Project display title for remote index")
+    p_spush.add_argument("--source-url", help="Model source URL (e.g. MakerWorld link)")
+    p_spush.add_argument("--note", help="Short project summary note")
+    p_spush.add_argument("--dry-run", action="store_true", help="Preview files to upload without transferring")
+    p_spush.add_argument("--max-file-mb", type=int, default=200, help="Skip single files larger than N MB (default: 200)")
+    p_spush.add_argument("--sync-config", type=Path)
+
+    p_spull = sync_cmds.add_parser("pull", help="Download a remote project from Nextcloud to local directory")
+    p_spull.add_argument("project", help="Remote project folder name")
+    p_spull.add_argument("--dir", type=Path, required=True, help="Local destination directory")
+    p_spull.add_argument("--force", action="store_true", help="Overwrite locally modified files")
+    p_spull.add_argument("--dry-run", action="store_true", help="Preview files to download without writing")
+    p_spull.add_argument("--sync-config", type=Path)
+
+    p_slog = sync_cmds.add_parser("log", help="Append a print record to PRINT_LOG.md (and starter README.md if missing)")
+    p_slog.add_argument("dir", type=Path, help="Local project directory")
+    p_slog.add_argument("--status", default="pre-print", choices=("pre-print", "finished", "failed", "note"))
+    p_slog.add_argument("--gcode", type=Path, help="Validated .gcode.3mf to extract plate/filament/time/SHA-256")
+    p_slog.add_argument("--plate", type=int, default=0, help="Plate index (default: 0 = infer from gcode)")
+    p_slog.add_argument("--mapping", help="AMS slot mapping string, e.g. 2,-1,0")
+    p_slog.add_argument("--photo", type=Path, help="Optional finished photo path")
+    p_slog.add_argument("--note", help="Notes, print outcome, or fitment feedback")
+    p_slog.add_argument("--title", help="Project title (used when creating starter README.md)")
+    p_slog.add_argument("--source-url", help="Model source URL (used when creating starter README.md)")
+
     for name in (*printer.QUERIES, "doctor"):
         sub.add_parser(name, help=f"Read printer {name} via Home Assistant")
     sub.add_parser("camera", help="Save a fresh JPEG snapshot").add_argument("--out", type=Path)
@@ -220,6 +269,8 @@ def main(argv=None):
             )
         elif args.command == "validate":
             result = project.validate(args.file, args.plate)
+        elif args.command == "sync":
+            result = sync.run_sync_command(args)
         elif args.command == "preflight" and args.snapshot is not None:
             if args.remaining:
                 parser.error("--remaining is only available with live --mapping")
@@ -232,6 +283,8 @@ def main(argv=None):
             result = printer.execute(args)
         print(json.dumps(result, ensure_ascii=False))
         if args.command == "preflight" and result["blockers"]:
+            return 1
+        if args.command == "sync" and args.sync_action == "pull" and result.get("conflicts"):
             return 1
         return 0
     except Exception as exc:
