@@ -123,6 +123,7 @@ def cmd_slice(args):
                     issues += 1
                 elif kind == "benign":
                     ignored.append(text)
+                    continue
                 print(text, file=sys.stderr)
             proc.check_returncode()
         output = Path(tmp) / out_name
@@ -140,12 +141,16 @@ def cmd_slice(args):
                     description=description,
                     scrub_origin=scrub_origin,
                 )
-            except ValueError:
-                # Synthetic or meshless archives (e.g. unit test mocks) skip offline rasterization.
-                pass
+            except ValueError as exc:
+                raise ValueError(f"Offline 3MF packaging failed: {exc}") from exc
         result = validate(output, args.plate)
-        os.link(output, dest)
-    payload = {"output": str(dest), "log_issues": issues, **result}
+        if want_thumbs:
+            for plate in result["plates"]:
+                if not plate["checks"]["has_thumbnail"]:
+                    raise ValueError(f"Plate {plate['plate']}: missing or invalid thumbnail after packaging")
+        if not issues:
+            os.link(output, dest)
+    payload = {"output": None if issues else str(dest), "log_issues": issues, **result}
     if ignored:
         payload["ignored_diagnostics"] = ignored
     print(json.dumps(payload, ensure_ascii=False))

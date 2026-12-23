@@ -77,8 +77,11 @@ def cmd_upload(args):
     src = Path(args.file).expanduser().resolve()
     if not src.is_file():
         raise SystemExit(f"File not found: {src}")
-    if args.plate < 1 or validate(src, args.plate)["sha256"] != args.sha256.lower():
+    report = validate(src, args.plate)
+    if args.plate < 1 or report["sha256"] != args.sha256.lower():
         raise SystemExit("Expected an approved single-plate slice with matching SHA-256")
+    if not report["plates"][0]["checks"]["has_thumbnail"]:
+        raise SystemExit("Missing or invalid plate thumbnail; run package and revalidate")
     remote_name = args.remote_name or src.name
     remote_dir = args.dir.rstrip("/")
     if (not remote_name.endswith(".gcode.3mf") or "/" in remote_name

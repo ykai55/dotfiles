@@ -1,4 +1,4 @@
-"""Flatten local Bambu Studio presets (inherits + include) and retarget 3MF projects."""
+"""Flatten Bambu Studio presets and build projects from STL or 3MF."""
 import json
 import os
 from pathlib import Path
@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, is_zipfile
 
 from config import load_config
 import slicer as slicer_mod
@@ -284,6 +284,22 @@ def _normalize_exported_settings(ps: dict, machine: dict, sample_filament: dict,
     return ps
 
 
+def _sanitize_project(src: Path, dest: Path):
+    with ZipFile(src) as zin, ZipFile(dest, "w", ZIP_DEFLATED) as zout:
+        for item in zin.infolist():
+            name = item.filename
+            if name == "Metadata/slice_info.config" or name.lower().endswith((".gcode", ".gcode.md5")):
+                continue
+            data = zin.read(item)
+            if name == "Metadata/project_settings.config":
+                settings = json.loads(data)
+                for k, v in settings.items():
+                    if k.endswith("_gcode"):
+                        settings[k] = [""] * len(v) if isinstance(v, list) else ""
+                data = json.dumps(settings, ensure_ascii=False).encode()
+            zout.writestr(item, data)
+
+
 def retarget(
     src: Path,
     out: Path,
@@ -301,7 +317,12 @@ def retarget(
     src = src.expanduser().resolve()
     out = out.expanduser().resolve()
     if not src.is_file():
-        raise ValueError(f"Source 3MF not found: {src}")
+        raise ValueError(f"Source file not found: {src}")
+    is_stl = src.suffix.lower() == ".stl"
+    if not is_stl and src.suffix.lower() != ".3mf":
+        raise ValueError("Expected an STL or 3MF source")
+    if is_stl and is_zipfile(src):
+        raise ValueError("ZIP archive disguised as STL")
     if out.suffix.lower() != ".3mf" or out.name.endswith(".gcode.3mf"):
         raise ValueError("Output must be a project .3mf filename (not .gcode.3mf)")
     if out.exists():
@@ -311,8 +332,12 @@ def retarget(
     if colors and len(colors) != len(filament_specs):
         raise ValueError("Number of --colors must match number of --filaments")
 
-    with ZipFile(src) as z:
-        max_slot = _max_used_slot(z)
+    max_slot = 1
+    if not is_stl:
+        if not is_zipfile(src):
+            raise ValueError("Invalid 3MF archive")
+        with ZipFile(src) as z:
+            max_slot = _max_used_slot(z)
     if len(filament_specs) < max_slot:
         raise ValueError(
             f"Source 3MF references filament slot {max_slot}, but only {len(filament_specs)} "
@@ -353,21 +378,10 @@ def retarget(
 
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         tdir = Path(tmp)
-        # Scrub untrusted foreign *_gcode and stale slice outputs before loading into slicer
-        sanitized = tdir / "sanitized.3mf"
-        with ZipFile(src) as zin, ZipFile(sanitized, "w", ZIP_DEFLATED) as zout:
-            for item in zin.infolist():
-                name = item.filename
-                if name == "Metadata/slice_info.config" or name.lower().endswith((".gcode", ".gcode.md5")):
-                    continue
-                if name == "Metadata/project_settings.config":
-                    old_ps = json.loads(zin.read(name))
-                    for k, v in list(old_ps.items()):
-                        if k.endswith("_gcode"):
-                            old_ps[k] = [""] * len(v) if isinstance(v, list) else ""
-                    zout.writestr(item, json.dumps(old_ps, ensure_ascii=False))
-                else:
-                    zout.writestr(item, zin.read(name))
+        source = src
+        if not is_stl:
+            source = tdir / "sanitized.3mf"
+            _sanitize_project(src, source)
 
         mp = tdir / "machine.json"
         pp = tdir / "process.json"
@@ -386,15 +400,17 @@ def retarget(
             "--load-filaments", ";".join(fps),
             "--outputdir", str(tdir),
             "--export-3mf", raw_name,
-            str(sanitized),
+            str(source),
         ]
         proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if proc.returncode != 0 or not (tdir / raw_name).is_file():
             raise ValueError(f"Slicer retarget failed (rc={proc.returncode})")
 
         raw_path = tdir / raw_name
-        staged = tdir / out.name
+        staged = tdir / "normalized.3mf"
         with ZipFile(raw_path) as zin, ZipFile(staged, "w", ZIP_DEFLATED) as zout:
+            if "Metadata/project_settings.config" not in zin.namelist():
+                raise ValueError("Exported project is missing project settings")
             for item in zin.infolist():
                 if item.filename != "Metadata/project_settings.config":
                     zout.writestr(item, zin.read(item.filename))

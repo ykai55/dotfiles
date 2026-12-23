@@ -102,7 +102,7 @@ class PrinterTests(unittest.TestCase):
 
     def test_print_preflight_confirmation_and_remote_integrity(self):
         sha = hashlib.sha256(b"approved").hexdigest()
-        report = {"sha256": sha, "plates": [{"filaments": [{
+        report = {"sha256": sha, "plates": [{"checks": {"has_thumbnail": True}, "filaments": [{
             "id": "1", "type": "PLA", "tray_info_idx": "custom", "color": "#123456", "used_g": "20"}]}]}
         options = "demo.gcode.3mf --plate 1 --mapping=2".split()
         with patch.object(printer.project, "validate", return_value=report):

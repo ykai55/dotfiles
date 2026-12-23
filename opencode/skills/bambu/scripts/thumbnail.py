@@ -1,13 +1,4 @@
-"""Zero-dependency 3MF plate thumbnail renderer & metadata scrubber/rewriter.
-
-Fixes two headless Bambu Studio CLI gaps:
-1. Headless CLI lacks OSMesa/OpenGL and omits Metadata/plate_{N}.png, causing
-   printer screens & Bambu Handy to fall back to a generic "G-code" icon.
-2. Reusing a template/MakerWorld 3MF leaves stale Designer/Title/Description
-   metadata behind.
-
-Pure Python 3.10+ stdlib (no PIL/numpy/OpenGL required).
-"""
+"""Render plate thumbnails offline, check PNG content and update 3MF metadata."""
 from datetime import date
 import math
 from pathlib import Path
@@ -44,6 +35,48 @@ def _png_chunk(tag: bytes, data: bytes) -> bytes:
     crc = zlib.crc32(tag)
     crc = zlib.crc32(data, crc) & 0xFFFFFFFF
     return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
+
+
+def has_thumbnail(archive: zipfile.ZipFile, plate: int | str) -> bool:
+    """Check the main plate PNG, including visible variation and bounded dimensions."""
+    name = f"Metadata/plate_{plate}.png"
+    if name not in archive.namelist() or archive.getinfo(name).file_size > 8 * 1024**2:
+        return False
+    data = archive.read(name)
+    if len(data) < 57 or not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return False
+    width, height = struct.unpack_from(">II", data, 16)
+    if width != height or not 64 <= width <= 2048:
+        return False
+    try:
+        from PIL import Image
+    except ImportError:
+        # Without Pillow, accept the exact filter-0 RGBA format emitted below.
+        if data[12:16] != b"IHDR" or data[37:41] != b"IDAT":
+            return False
+        stride = width * 4 + 1
+        decoder = zlib.decompressobj()
+        try:
+            raw = decoder.decompress(data[41:-16], stride * height + 1)
+        except zlib.error:
+            return False
+        if not decoder.eof or len(raw) != stride * height:
+            return False
+        rgba = b"".join(raw[i+1:i+stride] for i in range(0, len(raw), stride))
+        if encode_png_rgba(width, height, rgba) != data:
+            return False
+        alpha = rgba[3::4]
+        return max(alpha) > 0 and (min(alpha) != max(alpha) or rgba != rgba[:4] * (width * height))
+
+    from io import BytesIO
+    try:
+        with Image.open(BytesIO(data), formats=["PNG"]) as image:
+            image.verify()
+        with Image.open(BytesIO(data), formats=["PNG"]) as image:
+            pixels = image.convert("RGBa")
+            return any(lo != hi for lo, hi in pixels.getextrema())
+    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
+        return False
 
 
 def encode_png_rgba(width: int, height: int, rgba: bytearray | bytes) -> bytes:

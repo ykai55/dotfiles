@@ -19,7 +19,9 @@ import slicer
 import filament
 import preview
 import project
+import thumbnail
 
+VALID_PNG = thumbnail.encode_png_rgba(64, 64, b"\xff" * 8192 + b"\x00" * 8192)
 VALID_GCODE = b"G28\nM140 S40\nM109 S220\nM620 S0A\nM73 L1\nG1 X2 E1\n"
 
 
@@ -42,8 +44,10 @@ class BambuTests(unittest.TestCase):
         self.write_slice()
 
     def write_slice(self, warning="", outside="false", code=VALID_GCODE, checksum=None,
-                    extra_fil_attrs="", project_cfg=None):
+                    extra_fil_attrs="", project_cfg=None, png=VALID_PNG):
         with ZipFile(self.src, "w") as z:
+            if png is not None:
+                z.writestr("Metadata/plate_3.png", png)
             z.writestr("Metadata/slice_info.config", f"""<config><plate>
                 <metadata key="index" value="3"/><metadata key="outside" value="{outside}"/>
                 <filament id="2" used_g="7" type="PLA" color="#123456" tray_info_idx="demo"{extra_fil_attrs}/>
@@ -111,14 +115,50 @@ class BambuTests(unittest.TestCase):
             (Path(cmd[cmd.index("--outputdir") + 1]) / dest.name).write_bytes(self.src.read_bytes())
             stdout.write(b"[2026-12-19 00:00:00] [error]   [GCodeProcessor.cpp:5973 process_T] Invalid T command (T65279).\n")
             stdout.write(b"[2026-12-19 00:00:00] [error]   [GCodeProcessor.cpp:5973 process_T] Invalid T command (T65535).\n")
+            stdout.write(b"[error] [BambuStudio.cpp:681 glfw_callback] OSMesa: Library not found\n")
+            stdout.write(b"[error] [BambuStudio.cpp:6695 operator()] Failed to create GLFW window\n")
             return subprocess.CompletedProcess(cmd, 0)
 
-        with patch.object(slicer, "resolve_slicer", return_value="slicer"), patch.object(subprocess, "run", side_effect=run):
+        with patch.object(slicer, "resolve_slicer", return_value="slicer"), \
+             patch.object(subprocess, "run", side_effect=run), patch.object(thumbnail, "package_3mf") as package:
             self.assertEqual(cli.main(args), 0)
+        package.assert_called_once()
         payload = json.loads(self.output.getvalue().splitlines()[-1])
         self.assertEqual(payload["log_issues"], 0)
-        self.assertEqual(len(payload["ignored_diagnostics"]), 2)
+        self.assertEqual(len(payload["ignored_diagnostics"]), 4)
+        self.assertEqual(len(self.output.getvalue().splitlines()), 1)
         self.assertTrue(dest.is_file())
+
+    def test_invalid_preview_blocks_upload(self):
+        for png in (None, b"bad", VALID_PNG[:-8], thumbnail.encode_png_rgba(64, 64, bytes(16384)),
+                    thumbnail.encode_png_rgba(64, 64, b"\xff" * 16384),
+                    thumbnail.encode_png_rgba(32, 32, bytes(2048) + b"\xff" * 2048)):
+            with self.subTest(length=len(png or b"")):
+                self.write_slice(png=png)
+                report = project.validate(self.src, 3)
+                self.assertFalse(report["plates"][0]["checks"]["has_thumbnail"])
+                with self.assertRaisesRegex(SystemExit, "thumbnail"):
+                    cli.main(self.args + ["upload", str(self.src), "--plate", "3", "--sha256", report["sha256"]])
+        self.ftp.storbinary.assert_not_called()
+
+    def test_slice_fails_if_packaging_fails_or_omits_preview(self):
+        self.write_slice(png=None)
+        dest = self.folder / "preview.gcode.3mf"
+        args = self.args + ["slice", str(self.src), "--plate", "3", "--output-dir", str(self.folder),
+                            "--output-name", dest.name]
+
+        def run(cmd, stdout, stderr):
+            (Path(cmd[cmd.index("--outputdir") + 1]) / dest.name).write_bytes(self.src.read_bytes())
+            return subprocess.CompletedProcess(cmd, 0)
+
+        with patch.object(slicer, "resolve_slicer", return_value="slicer"), \
+             patch.object(subprocess, "run", side_effect=run), patch.object(thumbnail, "package_3mf") as package:
+            package.side_effect = [ValueError("no mesh"), None]
+            for message in ("no mesh", "invalid thumbnail"):
+                with self.assertRaises(SystemExit):
+                    cli.main(args)
+                self.assertIn(message, self.output.getvalue().splitlines()[-1])
+                self.assertFalse(dest.exists())
 
     def test_preflight(self):
         report = project.validate(self.src, 3)
@@ -136,6 +176,8 @@ class BambuTests(unittest.TestCase):
                 self.assertTrue(project.preflight(report, state | bad))
         # After a cleared previous failed/cancelled job (current_stage == idle, no errors), new print is allowed
         self.assertEqual(project.preflight(report, state | {"print_status": "failed", "current_stage": "idle"}), [])
+        self.write_slice(png=None)
+        self.assertIn("thumbnail", project.preflight(project.validate(self.src, 3), state)[0])
 
     def test_upload(self):
         sha = project.validate(self.src)["sha256"]
@@ -158,7 +200,7 @@ class BambuTests(unittest.TestCase):
     def test_slice_stale_and_diagnostics(self):
         dest = self.folder / "result.gcode.3mf"
         args = self.args + ["slice", str(self.src), "--plate", "3", "--output-dir", str(self.folder),
-                            "--output-name", dest.name]
+                            "--output-name", dest.name, "--no-thumbnails"]
 
         def run(cmd, stdout, stderr):
             (Path(cmd[cmd.index("--outputdir") + 1]) / dest.name).write_bytes(self.src.read_bytes())
@@ -168,8 +210,11 @@ class BambuTests(unittest.TestCase):
         with patch.object(slicer, "resolve_slicer", return_value="slicer"), patch.object(subprocess, "run", side_effect=run):
             with self.assertRaisesRegex(SystemExit, "diagnostics"):
                 cli.main(args)
+            self.assertFalse(dest.exists())
+            dest.write_bytes(b"existing")
             with self.assertRaisesRegex(SystemExit, "new"):
                 cli.main(args)
+            self.assertEqual(dest.read_bytes(), b"existing")
 
     def test_failed_slice_leaves_no_output(self):
         dest = self.folder / "failed.gcode.3mf"
@@ -307,6 +352,35 @@ class BambuTests(unittest.TestCase):
         flat_f = json.loads(out_f.read_text())
         self.assertEqual(flat_f["type"], "filament")
         self.assertEqual(flat_f["filament_id"], "P0000097")
+
+    def test_retarget_stl_loads_presets_in_one_pass(self):
+        studio = self._make_studio_tree()
+        src = self.folder / "part.STL"
+        src.write_bytes(b"solid fixture\nendsolid fixture\n")
+        dst = self.folder / "new.3mf"
+
+        def export(cmd, **kwargs):
+            self.assertEqual(Path(cmd[-1]), src)
+            machine, process = [json.loads(Path(p).read_text()) for p in cmd[cmd.index("--load-settings") + 1].split(";")]
+            filament = json.loads(Path(cmd[cmd.index("--load-filaments") + 1]).read_text())
+            self.assertEqual(filament["filament_colour"], ["#FFFFFF"])
+            out = Path(cmd[cmd.index("--outputdir") + 1]) / cmd[cmd.index("--export-3mf") + 1]
+            with ZipFile(out, "w") as z:
+                z.writestr("Metadata/project_settings.config", json.dumps({**machine, **process}))
+            return subprocess.CompletedProcess(cmd, 0)
+
+        with patch.object(slicer, "resolve_slicer", return_value="slicer"), \
+             patch.object(subprocess, "run", side_effect=export) as run:
+            opts = (src, dst, "Bambu Lab X2D 0.4 nozzle", "0.20mm Standard @BBL X2D", ["P0000097"])
+            preset.retarget(*opts, studio_dir=studio, colors=["#FFFFFF"], overrides=["wall_loops=4"])
+            run.assert_called_once()
+            with ZipFile(dst) as z:
+                self.assertEqual(json.loads(z.read("Metadata/project_settings.config"))["wall_loops"], "4")
+            dst.unlink()
+            src.write_bytes(self.src.read_bytes())
+            with self.assertRaisesRegex(ValueError, "ZIP"):
+                preset.retarget(*opts, studio_dir=studio)
+            run.assert_called_once()
 
     def test_retarget_scrubs_foreign_gcode_aligns_nozzles_and_trims_slots(self):
         studio = self._make_studio_tree()

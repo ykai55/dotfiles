@@ -48,12 +48,13 @@
 
 ---
 
-## 四、跨机型转换（如 A1 / X1 → X2D）
+## 四、从 STL 建工程或适配已有 3MF
 
 - **优先使用内置 `preset` / `retarget` 命令**，禁止直接拿未展平的系统子 JSON 传给 `bambu-studio --load-settings`（CLI 不会递归解析 `inherits` 和 `include`，易导致开机/换料宏缺失），也**不要从工作区里随手借旧 `.3mf` 当底板**（避免引入残缺占位 `machine_start_gcode`）：
   - 查本机可用系统与用户预设：`python3 scripts/bambu.py preset list <machine|process|filament> [--match <词>]`
   - 导出单份展平 JSON：`python3 scripts/bambu.py preset flatten <machine|process|filament> '<预设名或filament_id>' --out <new.json>`
-  - 一键跨机型转换：`python3 scripts/bambu.py retarget <原件.3mf> --out <目标.3mf> --machine '<目标机型预设>' --process '<目标工艺预设>' --filaments '<耗材1,耗材2,...>' [--colors '#RRGGBB,...'] [--bed-type 'Supertack Plate'] [--set wall_loops=3 ...]`
+  - `python3 scripts/bambu.py retarget <原件.stl或原件.3mf> --out <目标.3mf> --machine '<目标机型预设>' --process '<目标工艺预设>' --filaments '<耗材1,耗材2,...>' [--colors '#RRGGBB,...'] [--bed-type 'Supertack Plate'] [--set wall_loops=3 ...]`
+  - STL 直接加载目标预设建工程。用 `inspect` 核对机型、打印板、耗材、对象和工艺；另核对朝向和接地。交付可编辑工程时用 `package` 写入缩略图和中文元信息。
   - `retarget` 会自动递归展平本机系统+用户预设（`inherits` + `include` 并为用户耗材补齐 `type`），加载前清空源工程所有未经信任的 `*_gcode`，调用本地切片器生成完整目标机型配置，自动对齐双喷嘴 `extruder_nozzle_*` 数组、裁掉未使用的多余尾部槽位，并把 `--set` 修改过的工艺字段自动写入 `different_settings_to_system[0]`（双喷嘴 6 元素速度数组支持单值自动广播）。
 - 如需手动深度定制多盘/多喷嘴数组布局（如 `filament_self_index` 6 倍展开、`flush_volumes_matrix` `2 × N × N`），应在 `retarget` 产出的目标工程上增量修改，并用真实切片和 `bambu.py validate` 验收。
 
@@ -64,7 +65,6 @@
 自建或大幅修改后的工程与切片包，在交付或上传打印机前必须完成以下三项整理，避免打印机屏幕上出现「G-code」白板图标、英文内部代号或残留原作者信息：
 
 1. **必带 3D 预览缩略图**：
-   - 无头调用 `bambu-studio --slice` 时因缺少 OpenGL/OSMesa 不会自动生成缩略图，导致打印机屏幕与 Bambu Handy 只显示「G-code」默认图标。
    - 使用 `python3 scripts/bambu.py slice` 会自动离线渲染并注入 `Metadata/plate_{N}.png`（`512×512`）、`Metadata/plate_{N}_small.png`（`128×128`）、`Metadata/plate_no_light_{N}.png` 与 `Metadata/top_{N}.png`，并同步校正 `_rels/.rels`、`model_settings.config` 和 `3D/3dmodel.model` 指针；对已有 `.3mf` 或 `.gcode.3mf` 可直接运行 `python3 scripts/bambu.py package <file> [--plate N]` 补齐。
 2. **清理并重写实际中文元信息（禁止复用旧模板描述）**：
    - 继承旧模板或二创工程时，必须用 `--scrub-origin` 清除原模板/原 MakerWorld 残留的 `DesignModelId`、`DesignProfileId`、`Designer`、`DesignerUserId`、`ProfileUserName` 等字段（除非用户明确要求保留原作者署名）。

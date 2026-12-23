@@ -6,6 +6,8 @@ import re
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
+from thumbnail import has_thumbnail
+
 
 def metadata(node):
     return {m.get("key"): m.get("value") for m in node.findall("metadata") if m.get("key")}
@@ -34,7 +36,7 @@ def inspect(path):
             attrs = metadata(plate)
             pid = attrs.get("plater_id")
             plates.append({"plate": pid, "name": attrs.get("plater_name"),
-                           "has_thumbnail": f"Metadata/plate_{pid}.png" in z.namelist(),
+                           "has_thumbnail": has_thumbnail(z, pid),
                            "instances": [objects[metadata(i)["object_id"]] for i in plate.findall("model_instance")]})
         project_meta = {}
         stale_origin = []
@@ -159,7 +161,7 @@ def validate(path, plate=0):
                     "max_bed_temp": max_bed_temp,
                     "has_ams_load": has_ams_load,
                     "has_layer_progress": has_layer_progress,
-                    "has_thumbnail": f"Metadata/plate_{idx}.png" in names,
+                    "has_thumbnail": has_thumbnail(z, idx),
                 },
             })
         if not files or files != {p for p in names if p.lower().endswith(".gcode")}:
@@ -178,6 +180,8 @@ def validate(path, plate=0):
 
 def preflight(report, snapshot):
     blockers = []
+    if not report["plates"][0]["checks"]["has_thumbnail"]:
+        blockers.append("Missing or invalid plate thumbnail; run package and revalidate")
     status = snapshot.get("print_status")
     status_ok = status in ("idle", "finish") or (
         status == "failed" and snapshot.get("current_stage") == "idle"

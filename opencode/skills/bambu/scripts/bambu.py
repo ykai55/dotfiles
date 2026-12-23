@@ -102,8 +102,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_pflat.add_argument("--studio-dir", type=Path)
     p_pflat.add_argument("--machine", help="Disambiguate filament_id by compatible machine name")
 
-    p_retarget = sub.add_parser("retarget", help="Convert a 3MF to a target printer/process/filaments using flattened local presets")
-    p_retarget.add_argument("src", type=Path, help="Source .3mf project")
+    p_retarget = sub.add_parser("retarget", help="Build a project from STL or 3MF using flattened local presets")
+    p_retarget.add_argument("src", type=Path, help="Source .stl mesh or .3mf project")
     p_retarget.add_argument("--out", type=Path, required=True, help="New target .3mf output path")
     p_retarget.add_argument("--machine", required=True, help="Target machine preset name, e.g. 'Bambu Lab X2D 0.4 nozzle'")
     p_retarget.add_argument("--process", required=True, help="Target process preset name, e.g. '0.20mm Standard @BBL X2D'")
