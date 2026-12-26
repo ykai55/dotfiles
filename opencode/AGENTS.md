@@ -172,6 +172,12 @@ v1 请求使用顶层字段 `email_address`。迁移到 v2 时，将 `email_addr
 
 - 向 GitHub 贡献代码时，优先使用 `ykai <me@ykai.cc>` 作为 Git 提交身份（`user.name=ykai`，`user.email=me@ykai.cc`）。
 
+## GitHub 多账号认证
+
+- 使用 `gh` CLI 或 HTTPS Git 操作且需要指定非默认 GitHub 账号时，优先通过进程级环境变量隔离（`GH_TOKEN=$(gh auth token -u <account>) <cmd>`），不要调用 `gh auth switch` 修改全局活跃账号，避免多 Agent 并发串号；只有用户明确要求更改默认账号时才执行 `gh auth switch`。
+- 结合目标仓库 owner 与 `gh auth status` 确定 `<account>`；禁止打印、回显或落盘 token 明文。
+- `GH_TOKEN` 仅对 `gh` CLI 与 HTTPS remote 生效，对 `git@github.com:...` 等 SSH remote 无效。若 SSH remote 对应的默认密钥属于其他账号，优先通过 `GH_TOKEN=$(gh auth token -u <account>)` 配合 HTTPS URL 执行，或按需改用 HTTPS remote / 独立 SSH Host 配置。
+
 ## Git 提交信息
 
 - 提交前可以先参考近期提交记录的风格，查看完整的多行提交信息（标题和正文），例如使用 `git log -5 --format=full`，不要只看 `--oneline`。
