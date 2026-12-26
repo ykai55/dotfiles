@@ -1173,6 +1173,18 @@ class DotfilesApplyTests(CapturingTestCase):
         self.assertEqual(codex_agents.source, "opencode/AGENTS.md")
         self.assertEqual(codex_agents.target, "~/.codex/AGENTS.md")
 
+        antigravity_agents = mappings_by_name["antigravity-agents"]
+        self.assertEqual(antigravity_agents.source, "opencode/AGENTS.md")
+        self.assertEqual(antigravity_agents.target, "~/.gemini/config/AGENTS.md")
+        self.assertEqual(antigravity_agents.mode, "symlink")
+
+        antigravity_skills = mappings_by_name["antigravity-skills"]
+        self.assertEqual(antigravity_skills.source, "opencode/skills")
+        self.assertEqual(antigravity_skills.target, "~/.gemini/config/skills")
+        self.assertEqual(antigravity_skills.mode, "link_children")
+        self.assertIn("gpt-imagegen", antigravity_skills.exclude)
+        self.assertIn("rename-self", antigravity_skills.exclude)
+
         uwsm_niri_env = mappings_by_name["uwsm-niri-env"]
         self.assertEqual(uwsm_niri_env.source, "niri/uwsm-env")
         self.assertEqual(uwsm_niri_env.target, "~/.config/uwsm/env-niri")

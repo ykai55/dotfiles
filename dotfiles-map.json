@@ -83,6 +83,23 @@
       "mode": "symlink"
     },
     {
+      "name": "antigravity-agents",
+      "source": "opencode/AGENTS.md",
+      "target": "~/.gemini/config/AGENTS.md",
+      "mode": "symlink"
+    },
+    {
+      "name": "antigravity-skills",
+      "source": "opencode/skills",
+      "target": "~/.gemini/config/skills",
+      "mode": "link_children",
+      "exclude": [
+        ".DS_Store",
+        "gpt-imagegen",
+        "rename-self"
+      ]
+    },
+    {
       "name": "void-agents",
       "source": "void/AGENTS.md",
       "target": "~/void/AGENTS.md",
