@@ -20,7 +20,7 @@ python3 scripts/bambu.py camera
 ---
 ## 控制与干预打印
 
-- `light on|off`、`fan part|exhaust|left_aux|right_aux <0..100>`、`speed silent|standard|sport|ludicrous`。核对当前任务和影响，未经授权不得改动。高温目标另行确认。
+- `light on|off`、`fan part|exhaust|left_aux|right_aux <0..100>`、`speed silent|standard|sport|ludicrous`。核对当前任务和影响，未经授权不得改动。高温目标另行确认。**仓灯策略**：非打印（空闲）状态下临时开灯拍照后应顺手关闭；**打印期间（`prepare`/`running`）须保持仓灯常开**（保障打印机自带 AI 检测功能正常照明），待打印完工（`finish`）拍完最终成品照后再关闭。
 - `pause|resume|stop --task '<任务全名>' --started '<start_time>'`。从 `progress` 获取实际任务身份，巡检时使用原先记录的身份；取消还须明确授权并传 `--confirm-stop`。
 - 核实预览后加 `--execute` 单次发送。`submitted` 仅表示 HA 已接受请求，核对 `readback` 确认生效；有延迟时重新查询。避免把外部任务名拼入 shell，确保参数正确转义。
 
