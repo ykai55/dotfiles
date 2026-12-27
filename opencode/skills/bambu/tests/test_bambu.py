@@ -105,6 +105,10 @@ class BambuTests(unittest.TestCase):
         self.assertTrue(project.preflight(report, state | {"trays": {"2": dict(tray, remain=4)}}))
         self.assertTrue(project.preflight(report, state | {"trays": {"2": dict(tray, remain=None)}}))
         self.assertTrue(project.preflight(report, state | {"trays": {"2": dict(tray, remain_enabled=False)}}))
+        # Non-RFID slot passes when user explicitly confirms sufficient filament
+        self.assertEqual(project.preflight(report, state | {"trays": {"2": dict(tray, remain=None, user_confirmed_sufficient=True)}}), [])
+        # Known-low RFID slot still blocks even if user_confirmed_sufficient is set
+        self.assertTrue(project.preflight(report, state | {"trays": {"2": dict(tray, remain=4, user_confirmed_sufficient=True)}}))
 
     def test_slice_benign_x2d_diagnostics_allowed(self):
         dest = self.folder / "x2d_ok.gcode.3mf"

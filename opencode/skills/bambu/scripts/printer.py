@@ -243,6 +243,16 @@ def print_plan(args, rows, cfg):
         value = float(grams)
         require(math.isfinite(value) and value > 0, "Invalid measured weight")
         tray["remaining_weight_g"] = value
+    for item in args.confirm_sufficient:
+        for slot in (s.strip() for s in item.split(",") if s.strip()):
+            tray = snapshot["trays"].get(slot)
+            has_rfid = (tray and tray.get("remain_enabled") is True
+                        and type(tray.get("remain")) in (int, float)
+                        and math.isfinite(tray["remain"])
+                        and 0 <= tray["remain"] <= 100)
+            require(tray and tray.get("remaining_weight_g") is None and not has_rfid,
+                    "Use --confirm-sufficient only for slots without RFID/weight readings")
+            tray["user_confirmed_sufficient"] = True
     blockers = project.preflight(report, snapshot)
     if snapshot["online"] != "on":
         blockers.append("offline")

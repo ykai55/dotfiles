@@ -107,6 +107,7 @@ class PrinterTests(unittest.TestCase):
         options = "demo.gcode.3mf --plate 1 --mapping=2".split()
         with patch.object(printer.project, "validate", return_value=report):
             self.assertTrue(printer.execute(self.parse(["preflight", *options]))["blockers"])
+            self.assertFalse(printer.execute(self.parse(["preflight", *options, "--confirm-sufficient", "2"]))["blockers"])
             options.extend(["--remaining", "2=100"])
             self.assertFalse(printer.execute(self.parse(["preflight", *options]))["blockers"])
             args = self.parse(["print", *options, "--sha256", sha, "--execute"])

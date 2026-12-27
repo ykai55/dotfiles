@@ -221,16 +221,18 @@ def preflight(report, snapshot):
         used_g = float(f["used_g"])
         if type(grams) in (int, float) and math.isfinite(grams):
             if grams < used_g:
-                blockers.append(f"slot {slot}: low or unknown remaining weight")
+                blockers.append(f"slot {slot}: low remaining weight")
         elif (tray.get("remain_enabled") is True
               and type(tray.get("remain")) in (int, float)
               and math.isfinite(tray["remain"])
               and 0 <= tray["remain"] <= 100):
             # Conservative RFID estimate: 1 kg standard spool with 20% safety margin (8 g per 1%)
             if tray["remain"] < 5 or tray["remain"] * 8.0 < used_g:
-                blockers.append(f"slot {slot}: low or unknown remaining weight")
+                blockers.append(f"slot {slot}: low remaining weight")
+        elif tray.get("user_confirmed_sufficient") is True:
+            pass
         else:
-            blockers.append(f"slot {slot}: low or unknown remaining weight")
+            blockers.append(f"slot {slot}: no RFID/weight reading (confirm sufficient filament)")
     if any(i not in used and v != -1 for i, v in enumerate(mapping)):
         blockers.append("unused mapping must be -1")
     return blockers
