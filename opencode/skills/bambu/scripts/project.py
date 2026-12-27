@@ -188,8 +188,11 @@ def preflight(report, snapshot):
     )
     if not status_ok:
         blockers.append("print_status")
-    expected = {"hms_errors": ("off",), "print_error": ("off",), "sd_card_status": ("normal",)}
-    for key, allowed in expected.items():
+    if snapshot.get("hms_errors") != "off" and not (
+        snapshot.get("hms_errors") == "on" and snapshot.get("ignore_hms") is True
+    ):
+        blockers.append("hms_errors")
+    for key, allowed in (("print_error", ("off",)), ("sd_card_status", ("normal",))):
         if snapshot.get(key) not in allowed:
             blockers.append(key)
     mapping = snapshot.get("ams_mapping")

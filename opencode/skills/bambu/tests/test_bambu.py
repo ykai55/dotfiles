@@ -180,6 +180,10 @@ class BambuTests(unittest.TestCase):
                 self.assertTrue(project.preflight(report, state | bad))
         # After a cleared previous failed/cancelled job (current_stage == idle, no errors), new print is allowed
         self.assertEqual(project.preflight(report, state | {"print_status": "failed", "current_stage": "idle"}), [])
+        # Active non-blocking HMS warning passes only when explicitly approved via ignore_hms
+        self.assertTrue(project.preflight(report, state | {"hms_errors": "on"}))
+        self.assertEqual(project.preflight(report, state | {"hms_errors": "on", "ignore_hms": True}), [])
+        self.assertTrue(project.preflight(report, state | {"hms_errors": "unknown", "ignore_hms": True}))
         self.write_slice(png=None)
         self.assertIn("thumbnail", project.preflight(project.validate(self.src, 3), state)[0])
 

@@ -253,6 +253,10 @@ def print_plan(args, rows, cfg):
             require(tray and tray.get("remaining_weight_g") is None and not has_rfid,
                     "Use --confirm-sufficient only for slots without RFID/weight readings")
             tray["user_confirmed_sufficient"] = True
+    if args.ignore_hms:
+        require(snapshot.get("hms_errors") == "on" and snapshot.get("print_error") == "off",
+                "Use --ignore-hms only for non-blocking active HMS warnings")
+        snapshot["ignore_hms"] = True
     blockers = project.preflight(report, snapshot)
     if snapshot["online"] != "on":
         blockers.append("offline")

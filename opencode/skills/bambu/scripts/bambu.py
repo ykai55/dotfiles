@@ -220,6 +220,8 @@ def build_parser() -> argparse.ArgumentParser:
             cmd.add_argument("--remaining", action="append", default=[], metavar="SLOT=GRAMS")
             cmd.add_argument("--confirm-sufficient", action="append", default=[], metavar="SLOT",
                              help="User confirmed non-RFID slot(s) have sufficient filament (repeatable or comma-separated)")
+            cmd.add_argument("--ignore-hms", action="store_true",
+                             help="User confirmed non-blocking active HMS warning(s) may be ignored")
             if name == "print":
                 cmd.add_argument("--sha256", required=True)
                 cmd.add_argument("--remote")
@@ -274,8 +276,8 @@ def main(argv=None):
         elif args.command == "sync":
             result = sync.run_sync_command(args)
         elif args.command == "preflight" and args.snapshot is not None:
-            if args.remaining or args.confirm_sufficient:
-                parser.error("--remaining and --confirm-sufficient are only available with live --mapping")
+            if args.remaining or args.confirm_sufficient or args.ignore_hms:
+                parser.error("--remaining, --confirm-sufficient, and --ignore-hms are only available with live --mapping")
             result = project.validate(args.file, args.plate)
             snapshot = json.load(sys.stdin) if args.snapshot == "-" else json.loads(
                 Path(args.snapshot).read_text(encoding="utf-8"))
