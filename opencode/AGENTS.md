@@ -178,6 +178,13 @@ v1 请求使用顶层字段 `email_address`。迁移到 v2 时，将 `email_addr
 - 结合目标仓库 owner 与 `gh auth status` 确定 `<account>`；禁止打印、回显或落盘 token 明文。
 - `GH_TOKEN` 仅对 `gh` CLI 与 HTTPS remote 生效，对 `git@github.com:...` 等 SSH remote 无效。若 SSH remote 对应的默认密钥属于其他账号，优先通过 `GH_TOKEN=$(gh auth token -u <account>)` 配合 HTTPS URL 执行，或按需改用 HTTPS remote / 独立 SSH Host 配置。
 
+## PR CI 跟进
+
+- 创建 PR 或向已有 PR 推送新提交后，默认主动盯守该 PR 的 CI 状态，直到全部检查完成再做最终汇报；除非用户明确说明不用盯。
+- 若确认该 PR 未配置 CI 检查，直接说明并结束跟进即可。
+- CI 失败时，查看失败日志并定位原因：属于本次改动引入且可稳妥解决的问题，直接修复、推送并继续盯守直至 CI 通过；若为外部/环境故障、权限受限、反复失败或需要用户拍板的改动，则停止重试并带关键日志向用户汇报。
+- 等待 CI 期间优先使用工具自带的等待能力（如 `gh pr checks --watch`）或 `task-watch`，避免多轮手动 `sleep` 轮询。
+
 ## Git 提交信息
 
 - 提交前可以先参考近期提交记录的风格，查看完整的多行提交信息（标题和正文），例如使用 `git log -5 --format=full`，不要只看 `--oneline`。
